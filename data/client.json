@@ -1,0 +1,174 @@
+{
+  "id": "tomer",
+  "client": {
+    "name": "תומר",
+    "goal": "להוריד בטן ולבנות שריר"
+  },
+  "coach": {
+    "name": "אדם אגם",
+    "whatsappPhone": ""
+  },
+  "schedule": [
+    "שבוע 1: אימון A שלוש פעמים בשבוע",
+    "משבוע 2: A ו-B לסירוגין",
+    "שבועות 1–2: 2 סטים בכל תרגיל · משבוע 3: 3 סטים"
+  ],
+  "setsByWeek": [
+    { "fromWeek": 1, "sets": 2 },
+    { "fromWeek": 3, "sets": 3 }
+  ],
+  "nutrition": {
+    "calories": 2490,
+    "protein": 166
+  },
+  "rules": [
+    "כל סט מסתיים כשנשארו 2 עד 3 חזרות בעתודה.",
+    "כשכל החזרות בכל הסטים קלות ובלי כאב, מעלים משקל באימון הבא.",
+    "כאב בברך: 0 עד 3 ממשיכים, 4 עד 5 מקצרים טווח או מורידים משקל, 6 ומעלה עוצרים.",
+    "כאב חד, נפיחות, ברך שננעלת או כאב גב שיורד לרגל: עוצרים ופונים לרופא."
+  ],
+  "warmup": {
+    "title": "חימום",
+    "duration": "8 דקות",
+    "items": [
+      { "name": "הליכה בשיפוע קל", "detail": "5 דקות" },
+      { "name": "מוביליטי", "detail": "סיבובי מפרקים, חתול-פרה ו-10 סקוואטים בלי משקל" },
+      { "name": "הליכה צידית עם גומייה מעל הברכיים", "detail": "2 סטים של 10 צעדים לכל צד. הברכיים נשארות מעל כפות הרגליים." }
+    ]
+  },
+  "cooldown": {
+    "title": "סיום",
+    "duration": "5 דקות",
+    "items": [
+      { "name": "מתיחת כופפי ירך בכריעה", "detail": "30 שניות לכל צד" },
+      { "name": "מתיחת חזה על הקיר", "detail": "30 שניות לכל צד" },
+      { "name": "תנוחת הילד", "detail": "30 שניות" }
+    ]
+  },
+  "workouts": [
+    {
+      "id": "A",
+      "name": "אימון A",
+      "exercises": [
+        {
+          "id": "goblet-box-squat",
+          "name": "גובלט סקוואט לקופסה",
+          "nameEn": "Goblet box squat",
+          "reps": "10–12",
+          "repsMax": 12,
+          "unit": "reps",
+          "weighted": true,
+          "rest": "90 שניות",
+          "restSeconds": 90,
+          "execution": "עומדים עם הגב לקופסה, רגליים ברוחב כתפיים או טיפה יותר, אצבעות מעט החוצה. דאמבל אנכי צמוד לחזה. יורדים לאט, 2 עד 3 שניות, יושבים על הקופסה שנייה וקמים בדחיפה דרך כל כף הרגל.",
+          "cues": "ברכיים בכיוון האצבעות, עקבים על הרצפה, גו זקוף, בטן אסופה. נוחתים על הקופסה בשליטה. עומק כרגע כ-60% מסקוואט מלא. קליקים בברך בלי כאב, ממשיכים. עם כאב או נפיחות, עוצרים.",
+          "winningLine": "יורדים לאט, יושבים, קמים חזק.",
+          "video": "https://www.instagram.com/reel/DGhxPAVzZKG/?gwpx=MWp6anA0ZzZ3amRwNw=="
+        },
+        {
+          "id": "glute-bridge",
+          "name": "גשר ישבן",
+          "nameEn": "Glute bridge",
+          "reps": "12",
+          "repsMax": 12,
+          "unit": "reps",
+          "weighted": true,
+          "rest": "60–90 שניות",
+          "restSeconds": 90,
+          "execution": "שוכבים על הגב על מזרן, ברכיים כפופות, כפות רגליים ברוחב האגן. מרימים אגן עד קו ישר מהכתפיים לברכיים, עוצרים שנייה ומורידים לאט.",
+          "cues": "דוחפים דרך העקבים, צלעות למטה, בלי לקשת את הגב התחתון. כשקל, דאמבל על הירכיים.",
+          "winningLine": "צלעות למטה, ישבן למעלה.",
+          "video": "https://www.instagram.com/reel/DarRIzdKt_3/?fqnt=NHozaHY0Z2xlNGx2"
+        },
+        {
+          "id": "db-bench-press",
+          "name": "לחיצת חזה עם דאמבלים",
+          "nameEn": "Dumbbell bench press",
+          "reps": "10–12",
+          "repsMax": 12,
+          "unit": "reps",
+          "weighted": true,
+          "rest": "90 שניות",
+          "restSeconds": 90,
+          "execution": "שוכבים על ספסל שטוח, כפות רגליים על הרצפה. מורידים את הדאמבלים לצדי החזה, מרפקים בכ-45 מעלות מהגוף, ולוחצים למעלה.",
+          "cues": "שכמות צמודות לספסל, ישבן על הספסל, לא יורדים עמוק יותר ממה שנוח לכתף.",
+          "winningLine": "כף היד מעל המרפק.",
+          "video": "https://www.instagram.com/reel/DABu4vOSDg0/?hvrq=MWY3MzNjcXFxbG1oaQ=="
+        },
+        {
+          "id": "lat-pulldown",
+          "name": "פולי עליון",
+          "nameEn": "Lat pulldown",
+          "reps": "10–12",
+          "repsMax": 12,
+          "unit": "reps",
+          "weighted": true,
+          "rest": "60–90 שניות",
+          "restSeconds": 90,
+          "execution": "ירכיים מתחת לכרית, אחיזה צרה ניטרלית או ברוחב הכתפיים. קודם מורידים שכמות, ואז מושכים לחלק העליון של החזה. מחזירים לאט.",
+          "cues": "הטיה קלה אחורה בלי להתנדנד, לא מאחורי הראש, הכתפיים לא עולות לאוזניים.",
+          "winningLine": "שכמות למטה, ואז מרפקים.",
+          "video": "https://www.instagram.com/reel/C6JktvlxwjP/?jplx=NjJoeWl6ZW51NjVz"
+        },
+        {
+          "id": "plank",
+          "name": "פלאנק",
+          "nameEn": "Plank",
+          "reps": "20–30 שניות",
+          "repsMax": 30,
+          "unit": "seconds",
+          "weighted": false,
+          "rest": "45–60 שניות",
+          "restSeconds": 60,
+          "execution": "אמות על המזרן, מרפקים מתחת לכתפיים, גוף בקו ישר מהעקבים עד הראש.",
+          "cues": "בטן אסופה, ישבן מכווץ, האגן לא שוקע ולא עולה. אם מרגיש בגב התחתון, עובר לדד באג 2×8 לכל צד.",
+          "winningLine": "גוף בקו ישר.",
+          "video": "https://www.instagram.com/reel/DK2noa9tC67/?knvt=MWRheHN2ZDR0czQ2OQ=="
+        },
+        {
+          "id": "face-pull",
+          "name": "פייס פול",
+          "nameEn": "Face pull",
+          "reps": "15",
+          "repsMax": 15,
+          "unit": "reps",
+          "weighted": true,
+          "rest": "45–60 שניות",
+          "restSeconds": 60,
+          "execution": "חבל על הפולי בגובה הפנים, או גומייה קשורה לקיר הסולמות. מושכים לכיוון הפנים ומפרידים את הידיים לצדדים, מרפקים גבוהים.",
+          "cues": "משקל קל, עוצרים שנייה בסוף, שכמות אחורה ולמטה.",
+          "winningLine": "ידיים לצד האוזניים.",
+          "video": "https://www.instagram.com/reel/DGMeNvhtWZP/?knvt=Z3MzdzRvcHFvNHZp"
+        }
+      ],
+      "optional": {
+        "title": "ידיים (אופציונלי)",
+        "note": "כפיפת מרפקים ומיד אחריה פשיטת מרפקים. אחרי כל סבב 60 שניות מנוחה.",
+        "exercises": [
+          {
+            "id": "db-curl",
+            "name": "כפיפת מרפקים עם דאמבלים",
+            "nameEn": "Dumbbell curl",
+            "reps": "12",
+            "repsMax": 12,
+            "unit": "reps",
+            "weighted": true,
+            "rest": "ישר לתרגיל הבא",
+            "restSeconds": 0
+          },
+          {
+            "id": "cable-pushdown",
+            "name": "פשיטת מרפקים בפולי",
+            "nameEn": "Cable triceps pushdown",
+            "reps": "12",
+            "repsMax": 12,
+            "unit": "reps",
+            "weighted": true,
+            "rest": "60 שניות אחרי הסבב",
+            "restSeconds": 60
+          }
+        ]
+      }
+    }
+  ]
+}

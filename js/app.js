@@ -1,0 +1,932 @@
+/* ADAM AGAM · אפליקציית מתאמן
+   כל התוכן של המתאמן מגיע מ-data/client.json.
+   כל הנתונים האישיים נשמרים רק בטלפון (localStorage). */
+(() => {
+  'use strict';
+
+  let cfg = null;          // התוכן מ-client.json
+  let logView = 'home';    // home | done
+  let lastDoneId = null;   // האימון שהסתיים זה עתה
+  let progressEx = null;   // התרגיל שנבחר בגרף ההתקדמות
+  let planWorkoutId = null;
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  /* ---------------- אחסון ---------------- */
+  // המפתחות מקבלים קידומת לפי מזהה המתאמן, כי כל הריפואים של אותו משתמש
+  // ב-GitHub Pages חולקים את אותו localStorage.
+  const key = (k) => `aa:${cfg.id}:${k}`;
+  const load = (k, def) => {
+    try { const v = localStorage.getItem(key(k)); return v == null ? def : JSON.parse(v); }
+    catch { return def; }
+  };
+  const save = (k, v) => localStorage.setItem(key(k), JSON.stringify(v));
+
+  const getSessions = () => load('sessions', []);
+  const getSettings = () => load('settings', {});
+  const getDraft = () => load('draft', null);
+  const getMeals = () => load('meals', {});
+  const getSavedMeals = () => load('savedMeals', []);
+
+  /* ---------------- עזרים ---------------- */
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const pad = (n) => String(n).padStart(2, '0');
+  const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const parseDay = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+  const fmtDate = (d) => new Date(d).toLocaleDateString('he-IL', { weekday: 'short', day: 'numeric', month: 'numeric', year: 'numeric' });
+  const fmtShort = (d) => new Date(d).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric' });
+  const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return isNaN(n) ? null : n; };
+  const fmtNum = (n) => Number(n).toLocaleString('he-IL');
+
+  function toast(msg, ms = 2600) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.remove('hidden');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => t.classList.add('hidden'), ms);
+  }
+
+  function painColor(p) {
+    if (p == null) return 'var(--muted)';
+    if (p <= 3) return 'var(--green)';
+    if (p <= 5) return 'var(--amber)';
+    return 'var(--red)';
+  }
+
+  /* ---------------- שבוע בתוכנית וסטים ---------------- */
+  function getWeek() {
+    const s = getSettings();
+    if (!s.startDate) return 1;
+    const days = Math.floor((parseDay(dayKey()) - parseDay(s.startDate)) / 86400000);
+    return Math.max(1, Math.floor(days / 7) + 1);
+  }
+  function setWeek(week) {
+    const s = getSettings();
+    const d = parseDay(dayKey());
+    d.setDate(d.getDate() - (Math.max(1, week) - 1) * 7);
+    s.startDate = dayKey(d);
+    save('settings', s);
+  }
+  function setsForWeek(week) {
+    let sets = 2;
+    (cfg.setsByWeek || []).forEach((r) => { if (week >= r.fromWeek) sets = r.sets; });
+    return sets;
+  }
+  const exSets = (ex, week) => ex.fixedSets || setsForWeek(week);
+  const unitLabel = (ex) => (ex.unit === 'seconds' ? 'שניות' : 'חזרות');
+
+  function allExercises(w) {
+    return [...w.exercises, ...((w.optional && w.optional.exercises) || []).map((e) => ({ ...e, optional: true }))];
+  }
+  function findExercise(id) {
+    for (const w of cfg.workouts) for (const e of allExercises(w)) if (e.id === id) return e;
+    return null;
+  }
+  const workoutById = (id) => cfg.workouts.find((w) => w.id === id) || cfg.workouts[0];
+
+  /* ================================================================
+     מסך 1: תוכנית האימון
+     ================================================================ */
+  function renderPlan() {
+    const week = getWeek();
+    const sets = setsForWeek(week);
+    if (!planWorkoutId) planWorkoutId = cfg.workouts[0].id;
+    const w = workoutById(planWorkoutId);
+
+    const seg = cfg.workouts.length > 1
+      ? `<div class="seg">${cfg.workouts.map((x) =>
+          `<button type="button" data-plan-w="${esc(x.id)}" class="${x.id === w.id ? 'active' : ''}">${esc(x.name)}</button>`).join('')}</div>`
+      : '';
+
+    const listBlock = (b) => `
+      <div class="section-title"><h2>${esc(b.title)}</h2><span class="muted">${esc(b.duration || '')}</span></div>
+      <div class="card"><ul class="list-plain">
+        ${b.items.map((i) => `<li><b>${esc(i.name)}</b><span class="muted small-text">${esc(i.detail)}</span></li>`).join('')}
+      </ul></div>`;
+
+    const exCard = (ex, i) => `
+      <article class="card ex-card">
+        <div class="ex-top">
+          <div class="ex-num">${i}</div>
+          <div>
+            <div class="ex-title">${esc(ex.name)}</div>
+            ${ex.nameEn ? `<div class="ex-en">${esc(ex.nameEn)}</div>` : ''}
+          </div>
+        </div>
+        <div class="chips">
+          <span class="chip blue">${exSets(ex, week)} × ${esc(ex.reps)}</span>
+          <span class="chip">מנוחה ${esc(ex.rest)}</span>
+        </div>
+        ${ex.winningLine ? `<div class="winning"><small>משפט מנצח</small>${esc(ex.winningLine)}</div>` : ''}
+        ${ex.execution || ex.cues ? `
+        <details>
+          <summary>הוראות ביצוע ודגשים</summary>
+          ${ex.execution ? `<span class="label-mini">ביצוע</span><p>${esc(ex.execution)}</p>` : ''}
+          ${ex.cues ? `<span class="label-mini">דגשים</span><p>${esc(ex.cues)}</p>` : ''}
+        </details>` : ''}
+        <div class="btn-row" style="margin-top:10px">
+          ${ex.video ? `<a class="btn outline small" href="${esc(ex.video)}" target="_blank" rel="noopener">▶ סרטון הדגמה</a>` : ''}
+          ${ex.restSeconds > 0 ? `<button type="button" class="btn small" data-rest="${ex.restSeconds}" data-label="${esc(ex.name)}">⏱ מנוחה ${ex.restSeconds} שנ׳</button>` : ''}
+        </div>
+      </article>`;
+
+    const opt = w.optional;
+    $('#screen-plan').innerHTML = `
+      <div class="card accent">
+        <div class="client-head">
+          <div>
+            <div class="client-name">היי ${esc(cfg.client.name)} 👋</div>
+            <div class="muted">${esc(cfg.client.goal)}</div>
+          </div>
+          <div class="week-badge">שבוע ${week} · ${sets} סטים</div>
+        </div>
+        <ul class="schedule">${(cfg.schedule || []).map((s) => `<li>${esc(s)}</li>`).join('')}</ul>
+      </div>
+
+      ${seg}
+      ${cfg.warmup ? listBlock(cfg.warmup) : ''}
+
+      <div class="section-title"><h2>${esc(w.name)}</h2><span class="muted">${w.exercises.length} תרגילים</span></div>
+      ${w.exercises.map((ex, i) => exCard(ex, i + 1)).join('')}
+
+      ${opt ? `
+        <div class="section-title"><h2>${esc(opt.title)}</h2></div>
+        ${opt.note ? `<p class="muted" style="margin:0 4px 10px">${esc(opt.note)}</p>` : ''}
+        ${opt.exercises.map((ex, i) => exCard(ex, i + 1)).join('')}` : ''}
+
+      ${cfg.cooldown ? listBlock(cfg.cooldown) : ''}
+
+      <div class="section-title"><h2>כללים</h2></div>
+      <div class="card"><ul class="list-plain rules">${(cfg.rules || []).map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>
+    `;
+  }
+
+  $('#screen-plan').addEventListener('click', (e) => {
+    const r = e.target.closest('[data-rest]');
+    if (r) return Timer.start(+r.dataset.rest, r.dataset.label);
+    const pw = e.target.closest('[data-plan-w]');
+    if (pw) { planWorkoutId = pw.dataset.planW; renderPlan(); }
+  });
+
+  /* ================================================================
+     מסך 2: יומן אימונים
+     ================================================================ */
+  function lastEntryFor(exId) {
+    const sessions = getSessions();
+    for (let i = sessions.length - 1; i >= 0; i--) {
+      const e = sessions[i].exercises.find((x) => x.exId === exId);
+      if (e && e.sets.length) return { session: sessions[i], entry: e };
+    }
+    return null;
+  }
+
+  // "אפשר להעלות משקל": בפעם הקודמת כל הסטים בוצעו וכל אחד הגיע לראש הטווח
+  function canProgress(ex, last) {
+    if (!last) return false;
+    const { entry } = last;
+    const target = entry.target || 0;
+    if (entry.sets.length < target) return false;
+    return entry.sets.every((s) => (s.r ?? 0) >= ex.repsMax);
+  }
+
+  function setText(ex, s) {
+    const r = `${s.r ?? '–'}${ex.unit === 'seconds' ? ' שנ׳' : ''}`;
+    if (ex.weighted === false) return r;
+    return s.w ? `${s.w} ק״ג × ${r}` : `משקל גוף × ${r}`;
+  }
+
+  function nextWorkoutId() {
+    const ws = cfg.workouts;
+    if (ws.length < 2 || getWeek() < 2) return ws[0].id;
+    const s = getSessions();
+    if (!s.length) return ws[0].id;
+    const idx = ws.findIndex((w) => w.id === s[s.length - 1].workoutId);
+    return ws[(idx + 1) % ws.length].id;
+  }
+
+  function startWorkout(wid) {
+    const w = workoutById(wid);
+    const week = getWeek();
+    const st = getSettings();
+    if (!st.startDate) { st.startDate = dayKey(); save('settings', st); }
+    const draft = {
+      workoutId: w.id,
+      startedAt: new Date().toISOString(),
+      week,
+      exercises: allExercises(w).map((ex) => ({
+        exId: ex.id,
+        sets: Array.from({ length: exSets(ex, week) }, () => ({ w: '', r: '', done: false }))
+      })),
+      knee: null,
+      notes: ''
+    };
+    save('draft', draft);
+    renderLog();
+    window.scrollTo(0, 0);
+  }
+
+  function renderLog() {
+    const el = $('#screen-log');
+    const draft = getDraft();
+    if (draft) return renderActive(el, draft);
+    if (logView === 'done' && lastDoneId) return renderDone(el);
+    renderLogHome(el);
+  }
+
+  /* ----- אימון פעיל ----- */
+  function renderActive(el, d) {
+    const w = workoutById(d.workoutId);
+    const exs = allExercises(w);
+    let optHeaderShown = false;
+
+    const exBlock = (ex, di) => {
+      const de = d.exercises[di];
+      const last = lastEntryFor(ex.id);
+      const weighted = ex.weighted !== false;
+      let header = '';
+      if (ex.optional && !optHeaderShown) {
+        optHeaderShown = true;
+        header = `<div class="section-title"><h2>${esc(w.optional.title)}</h2></div>`;
+      }
+      const rows = de.sets.map((s, si) => {
+        const p = last && last.entry.sets[si];
+        return `
+        <div class="set-row ${weighted ? '' : 'no-weight'} ${s.done ? 'done' : ''}" data-ex="${di}" data-set="${si}">
+          <div class="set-idx">סט ${si + 1}</div>
+          ${weighted ? `<label class="field"><span>משקל (ק״ג)</span>
+            <input type="number" inputmode="decimal" step="0.5" min="0" data-f="w" value="${esc(s.w)}" placeholder="${p && p.w ? esc(p.w) : ''}"></label>` : ''}
+          <label class="field"><span>${unitLabel(ex)}</span>
+            <input type="number" inputmode="numeric" min="0" data-f="r" value="${esc(s.r)}" placeholder="${p && p.r != null ? esc(p.r) : ''}"></label>
+          <button type="button" class="set-done" data-done aria-label="סיימתי סט">✓</button>
+          <div class="prev">${p ? `פעם קודמת: ${esc(setText(ex, p))}` : 'אין עדיין נתון קודם'}</div>
+        </div>`;
+      }).join('');
+      return `${header}
+        <div class="card log-ex">
+          <div class="log-ex-head">
+            <div><div class="ex-title">${esc(ex.name)}</div>
+              ${ex.winningLine ? `<div class="muted small-text">${esc(ex.winningLine)}</div>` : ''}</div>
+            <div class="target">${de.sets.length} × ${esc(ex.reps)}</div>
+          </div>
+          ${canProgress(ex, last) ? `<div class="suggest">💪 ${ex.weighted === false ? 'בפעם הקודמת השלמת הכל. אפשר להאריך את הזמן' : 'אפשר להעלות משקל'}</div>` : ''}
+          ${rows}
+          <div class="btn-row" style="margin-top:8px">
+            <button type="button" class="btn ghost small" data-addset="${di}">+ סט</button>
+            ${de.sets.length > 1 ? `<button type="button" class="btn ghost small" data-delset="${di}">− סט</button>` : ''}
+          </div>
+        </div>`;
+    };
+
+    el.innerHTML = `
+      <div class="card accent">
+        <div class="client-head">
+          <div><div class="client-name">${esc(w.name)}</div>
+          <div class="muted small-text">התחלת ב-${new Date(d.startedAt).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}</div></div>
+          <div class="week-badge">שבוע ${d.week}</div>
+        </div>
+        <p class="muted small-text" style="margin:10px 0 0">אחרי כל סט לוחצים ✓ והטיימר מתחיל. שדה ריק? ה-✓ ממלא לפי הפעם הקודמת.</p>
+      </div>
+
+      ${exs.map(exBlock).join('')}
+
+      <div class="section-title"><h2>כאב בברך</h2><span class="muted">0 עד 10</span></div>
+      <div class="card">
+        <div class="knee-value" id="knee-value" style="color:${painColor(d.knee)}">${d.knee ?? '–'}</div>
+        <div class="knee-scale">${Array.from({ length: 11 }, (_, i) =>
+          `<button type="button" data-knee="${i}" class="${d.knee === i ? 'active' : ''}" style="${d.knee === i ? `background:${painColor(i)}` : ''}">${i}</button>`).join('')}</div>
+        <div id="knee-msg">${kneeMessage(d.knee)}</div>
+      </div>
+
+      <div class="section-title"><h2>הערות</h2></div>
+      <div class="card">
+        <textarea id="notes" placeholder="איך הרגשת? משהו שהמאמן צריך לדעת?">${esc(d.notes)}</textarea>
+      </div>
+
+      <button type="button" class="btn block big green" id="finish">סיום אימון ✓</button>
+      <div style="height:12px"></div>
+      <button type="button" class="btn block danger small" id="cancel">ביטול האימון (בלי לשמור)</button>
+    `;
+  }
+
+  function kneeMessage(p) {
+    if (p == null) return '<div class="knee-hint muted">בחר מספר</div>';
+    if (p >= 6) return '<div class="alert">⛔ לעצור את התרגיל ולעדכן את המאמן</div>';
+    if (p >= 4) return '<div class="alert amber">לקצר טווח או להוריד משקל</div>';
+    return '<div class="knee-hint ok">ממשיכים כרגיל 👍</div>';
+  }
+
+  function finishWorkout() {
+    const d = getDraft();
+    if (!d) return;
+    if (d.knee == null) {
+      toast('נא לסמן כאב בברך (0 עד 10)');
+      $('#knee-value').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    const w = workoutById(d.workoutId);
+    const exs = allExercises(w);
+    const exercises = d.exercises.map((de, i) => {
+      const ex = exs[i];
+      const sets = de.sets
+        .filter((s) => num(s.r) != null || num(s.w) != null)
+        .map((s) => ({ w: num(s.w), r: num(s.r) }));
+      return { exId: ex.id, name: ex.name, unit: ex.unit, weighted: ex.weighted !== false, target: de.sets.length, sets };
+    }).filter((e) => e.sets.length);
+
+    if (!exercises.length && !confirm('לא נרשם אף סט. לשמור בכל זאת?')) return;
+
+    const session = {
+      id: uid(),
+      date: new Date().toISOString(),
+      workoutId: d.workoutId,
+      workoutName: w.name,
+      week: d.week,
+      exercises,
+      knee: d.knee,
+      notes: (d.notes || '').trim()
+    };
+    const all = getSessions();
+    all.push(session);
+    save('sessions', all);
+    localStorage.removeItem(key('draft'));
+    Timer.stop();
+    lastDoneId = session.id;
+    logView = 'done';
+    renderLog();
+    window.scrollTo(0, 0);
+  }
+
+  const elActive = $('#screen-log');
+  elActive.addEventListener('input', (e) => {
+    const d = getDraft();
+    if (!d) return;
+    if (e.target.id === 'notes') { d.notes = e.target.value; save('draft', d); return; }
+    const row = e.target.closest('.set-row');
+    if (row && e.target.dataset.f) {
+      d.exercises[+row.dataset.ex].sets[+row.dataset.set][e.target.dataset.f] = e.target.value;
+      save('draft', d);
+    }
+  });
+
+  elActive.addEventListener('click', (e) => {
+    const t = e.target;
+    const d = getDraft();
+
+    // מסך הבית של היומן
+    const sw = t.closest('[data-start]');
+    if (sw) return startWorkout(sw.dataset.start);
+    if (t.closest('#week-minus')) { setWeek(getWeek() - 1); renderLog(); renderPlan(); return; }
+    if (t.closest('#week-plus')) { setWeek(getWeek() + 1); renderLog(); renderPlan(); return; }
+    const wa = t.closest('[data-wa]');
+    if (wa) return sendWhatsApp(wa.dataset.wa);
+    const del = t.closest('[data-del-session]');
+    if (del) {
+      if (confirm('למחוק את האימון הזה מההיסטוריה?')) {
+        save('sessions', getSessions().filter((s) => s.id !== del.dataset.delSession));
+        renderLog();
+      }
+      return;
+    }
+    if (t.closest('#export')) return exportData();
+    if (t.closest('#import')) return $('#import-file').click();
+    if (t.closest('#back-home')) { logView = 'home'; renderLog(); window.scrollTo(0, 0); return; }
+
+    if (!d) return;
+    // אימון פעיל
+    const done = t.closest('[data-done]');
+    if (done) {
+      const row = done.closest('.set-row');
+      const di = +row.dataset.ex, si = +row.dataset.set;
+      const s = d.exercises[di].sets[si];
+      if (!s.done) {
+        // שדה ריק → ממלאים לפי הפעם הקודמת
+        $$('input', row).forEach((inp) => {
+          if (inp.value === '' && inp.placeholder !== '') { inp.value = inp.placeholder; s[inp.dataset.f] = inp.placeholder; }
+        });
+        if (s.r === '') { toast('נא למלא חזרות'); $('[data-f="r"]', row).focus(); return; }
+      }
+      s.done = !s.done;
+      save('draft', d);
+      row.classList.toggle('done', s.done);
+      if (s.done) {
+        const ex = allExercises(workoutById(d.workoutId))[di];
+        if (ex.restSeconds > 0) Timer.start(ex.restSeconds, ex.name);
+      }
+      return;
+    }
+    const add = t.closest('[data-addset]');
+    if (add) { d.exercises[+add.dataset.addset].sets.push({ w: '', r: '', done: false }); save('draft', d); renderLog(); return; }
+    const rm = t.closest('[data-delset]');
+    if (rm) { d.exercises[+rm.dataset.delset].sets.pop(); save('draft', d); renderLog(); return; }
+    const k = t.closest('[data-knee]');
+    if (k) {
+      d.knee = +k.dataset.knee;
+      save('draft', d);
+      $$('[data-knee]').forEach((b) => {
+        const on = +b.dataset.knee === d.knee;
+        b.classList.toggle('active', on);
+        b.style.background = on ? painColor(d.knee) : '';
+      });
+      const kv = $('#knee-value');
+      kv.textContent = d.knee;
+      kv.style.color = painColor(d.knee);
+      $('#knee-msg').innerHTML = kneeMessage(d.knee);
+      if (d.knee >= 6 && navigator.vibrate) navigator.vibrate(200);
+      return;
+    }
+    if (t.closest('#finish')) return finishWorkout();
+    if (t.closest('#cancel')) {
+      if (confirm('לבטל את האימון? מה שרשמת לא יישמר.')) {
+        localStorage.removeItem(key('draft'));
+        Timer.stop();
+        renderLog();
+      }
+    }
+  });
+
+  elActive.addEventListener('change', (e) => {
+    if (e.target.id === 'progress-ex') { progressEx = e.target.value; renderLog(); }
+    if (e.target.id === 'import-file') importData(e.target.files[0]);
+  });
+
+  /* ----- סיום אימון ----- */
+  function renderDone(el) {
+    const s = getSessions().find((x) => x.id === lastDoneId);
+    if (!s) { logView = 'home'; return renderLog(); }
+    el.innerHTML = `
+      <div class="card accent center">
+        <div style="font-size:48px">🏆</div>
+        <h2 style="margin:6px 0">כל הכבוד, ${esc(cfg.client.name)}!</h2>
+        <p class="muted" style="margin:0">${esc(s.workoutName)} נשמר ביומן.</p>
+      </div>
+      ${s.knee >= 6 ? '<div class="alert">⛔ כאב בברך ' + s.knee + '/10: לעצור את התרגיל ולעדכן את המאמן</div><div style="height:12px"></div>' : ''}
+      <button type="button" class="btn block big" data-wa="${s.id}">💬 שלח סיכום למאמן</button>
+      <div style="height:12px"></div>
+      <div class="card"><div class="hist-body" style="margin:0">${sessionDetails(s)}</div></div>
+      <button type="button" class="btn block ghost" id="back-home">חזרה ליומן</button>
+    `;
+  }
+
+  /* ----- מסך הבית של היומן ----- */
+  function renderLogHome(el) {
+    const sessions = getSessions();
+    const week = getWeek();
+    const next = nextWorkoutId();
+
+    const startBtns = cfg.workouts.map((w) => `
+      <button type="button" class="btn block big ${w.id === next ? '' : 'outline'}" data-start="${esc(w.id)}" style="margin-bottom:10px">
+        ▶ התחל ${esc(w.name)}${cfg.workouts.length > 1 && w.id === next ? ' (הבא בתור)' : ''}
+      </button>`).join('');
+
+    // רשימת תרגילים להתקדמות
+    const exOptions = [];
+    cfg.workouts.forEach((w) => allExercises(w).forEach((ex) => {
+      if (!exOptions.find((o) => o.id === ex.id)) exOptions.push(ex);
+    }));
+    if (!progressEx) progressEx = exOptions[0] && exOptions[0].id;
+
+    el.innerHTML = `
+      <div class="card accent">
+        <div class="client-head">
+          <div><div class="client-name">יומן אימונים</div>
+          <div class="muted small-text">${sessions.length ? `${sessions.length} אימונים עד היום` : 'עוד לא נרשם אימון'}</div></div>
+          <div class="stepper" aria-label="שבוע בתוכנית">
+            <button type="button" id="week-minus" aria-label="שבוע קודם">−</button>
+            <div class="center"><div class="muted" style="font-size:12px">שבוע</div><b>${week}</b></div>
+            <button type="button" id="week-plus" aria-label="שבוע הבא">+</button>
+          </div>
+        </div>
+        <p class="muted small-text" style="margin:8px 0 14px">השבוע: ${setsForWeek(week)} סטים בכל תרגיל</p>
+        ${startBtns}
+      </div>
+
+      <div class="section-title"><h2>התקדמות לפי תרגיל</h2></div>
+      <div class="card">
+        <select class="input" id="progress-ex">
+          ${exOptions.map((ex) => `<option value="${esc(ex.id)}" ${ex.id === progressEx ? 'selected' : ''}>${esc(ex.name)}</option>`).join('')}
+        </select>
+        ${progressView(progressEx)}
+      </div>
+
+      <div class="section-title"><h2>היסטוריה</h2></div>
+      ${sessions.length ? sessions.slice().reverse().map(historyItem).join('') : '<div class="card muted center">כאן יופיעו האימונים שלך</div>'}
+
+      <div class="section-title"><h2>גיבוי</h2></div>
+      <div class="card">
+        <p class="muted small-text" style="margin-top:0">הנתונים שמורים רק בטלפון. אייפון יכול למחוק אותם אם האפליקציה לא נפתחה הרבה זמן, אז כדאי לגבות פעם בשבועיים (לשמור בקבצים או לשלוח לעצמך).</p>
+        <div class="btn-row">
+          <button type="button" class="btn ghost" id="export">⬇️ גיבוי לקובץ</button>
+          <button type="button" class="btn ghost" id="import">⬆️ שחזור מקובץ</button>
+        </div>
+        <input type="file" id="import-file" accept="application/json,.json" class="hidden">
+      </div>
+    `;
+  }
+
+  function sessionDetails(s) {
+    const lines = s.exercises.map((e) => {
+      const ex = findExercise(e.exId) || e;
+      return `<div class="line"><b>${esc(e.name)}</b><br><span class="muted">${e.sets.map((x) => esc(setText({ ...ex, weighted: e.weighted, unit: e.unit }, x))).join(' · ')}</span></div>`;
+    }).join('');
+    return `${lines}
+      <div class="line">כאב בברך: <span class="pain-dot" style="background:${painColor(s.knee)}">${s.knee ?? '–'}</span></div>
+      ${s.notes ? `<div class="line">הערות: ${esc(s.notes)}</div>` : ''}`;
+  }
+
+  function historyItem(s) {
+    return `
+      <details class="card hist-item">
+        <summary>
+          <div class="hist-row">
+            <div><div class="hist-date">${esc(fmtDate(s.date))}</div>
+            <div class="muted small-text">${esc(s.workoutName)} · שבוע ${s.week}</div></div>
+            <span class="pain-dot" style="background:${painColor(s.knee)}" title="כאב בברך">${s.knee ?? '–'}</span>
+          </div>
+        </summary>
+        <div class="hist-body">${sessionDetails(s)}</div>
+        <div class="btn-row" style="margin-top:10px">
+          <button type="button" class="btn small" data-wa="${s.id}">💬 שלח למאמן</button>
+          <button type="button" class="btn small danger" data-del-session="${s.id}">מחיקה</button>
+        </div>
+      </details>`;
+  }
+
+  /* ----- גרף התקדמות ----- */
+  function progressView(exId) {
+    const ex = findExercise(exId);
+    if (!ex) return '';
+    const weighted = ex.weighted !== false;
+    const points = [];
+    getSessions().forEach((s) => {
+      const e = s.exercises.find((x) => x.exId === exId);
+      if (!e || !e.sets.length) return;
+      const val = weighted
+        ? Math.max(...e.sets.map((x) => x.w || 0))
+        : Math.max(...e.sets.map((x) => x.r || 0));
+      points.push({ date: s.date, val, sets: e.sets });
+    });
+    if (!points.length) return '<p class="muted center">עוד אין נתונים לתרגיל הזה</p>';
+
+    const metric = weighted ? 'משקל מקסימלי (ק״ג)' : 'זמן מקסימלי (שניות)';
+    const W = 320, H = 170, padL = 34, padR = 12, padT = 16, padB = 28;
+    const vals = points.map((p) => p.val);
+    let min = Math.min(...vals), max = Math.max(...vals);
+    if (min === max) { min = Math.max(0, min - 5); max = max + 5; }
+    const x = (i) => points.length === 1 ? (padL + W - padR) / 2 : padL + (i * (W - padL - padR)) / (points.length - 1);
+    const y = (v) => padT + (1 - (v - min) / (max - min)) * (H - padT - padB);
+    const path = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.val).toFixed(1)}`).join(' ');
+    const grid = [min, (min + max) / 2, max].map((v) =>
+      `<line x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" stroke="#222a38" stroke-width="1"/>
+       <text x="${padL - 6}" y="${y(v) + 4}" fill="#8b95a8" font-size="11" text-anchor="end">${Math.round(v * 10) / 10}</text>`).join('');
+    const labelsIdx = points.length <= 6 ? points.map((_, i) => i) : [0, Math.floor((points.length - 1) / 2), points.length - 1];
+    const xLabels = labelsIdx.map((i) =>
+      `<text x="${x(i)}" y="${H - 8}" fill="#8b95a8" font-size="11" text-anchor="middle">${fmtShort(points[i].date)}</text>`).join('');
+    const dots = points.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.val)}" r="4" fill="#5c9dff"/>`).join('');
+    const last = points[points.length - 1], first = points[0];
+    const diff = Math.round((last.val - first.val) * 10) / 10;
+
+    return `
+      <div class="muted small-text" style="margin-top:10px">${metric}${points.length > 1 ? ` · ${diff >= 0 ? '+' : ''}${diff} מההתחלה` : ''}</div>
+      <svg class="chart" viewBox="0 0 ${W} ${H}" direction="ltr" role="img" aria-label="${esc(metric)}">
+        ${grid}
+        <path d="${path}" fill="none" stroke="#2f7bff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+        ${dots}${xLabels}
+      </svg>
+      <ul class="list-plain small-text">
+        ${points.slice().reverse().slice(0, 8).map((p) =>
+          `<li><b>${esc(fmtDate(p.date))}</b><span class="muted">${p.sets.map((s) => esc(setText(ex, s))).join(' · ')}</span></li>`).join('')}
+      </ul>`;
+  }
+
+  /* ----- וואטסאפ ----- */
+  function summaryText(s) {
+    const lines = [];
+    lines.push(`סיכום אימון: ${cfg.client.name}`);
+    lines.push(`📅 ${fmtDate(s.date)}`);
+    lines.push(`🏋️ ${s.workoutName} · שבוע ${s.week}`);
+    lines.push('');
+    s.exercises.forEach((e) => {
+      const ex = { ...(findExercise(e.exId) || {}), weighted: e.weighted, unit: e.unit };
+      lines.push(`• ${e.name}: ${e.sets.map((x) => setText(ex, x)).join(', ')}`);
+    });
+    if (!s.exercises.length) lines.push('(לא נרשמו סטים)');
+    lines.push('');
+    lines.push(`🦵 כאב בברך: ${s.knee}/10${s.knee >= 6 ? ' ⛔' : ''}`);
+    if (s.notes) lines.push(`📝 הערות: ${s.notes}`);
+    return lines.join('\n');
+  }
+
+  function sendWhatsApp(sessionId) {
+    const s = getSessions().find((x) => x.id === sessionId);
+    if (!s) return;
+    const phone = String(cfg.coach && cfg.coach.whatsappPhone || '').replace(/\D/g, '');
+    const url = `https://wa.me/${phone}?text=${encodeURIComponent(summaryText(s))}`;
+    window.open(url, '_blank') || (location.href = url);
+  }
+
+  /* ----- גיבוי ושחזור ----- */
+  async function exportData() {
+    const payload = {
+      app: 'adam-agam',
+      clientId: cfg.id,
+      exportedAt: new Date().toISOString(),
+      data: {
+        sessions: getSessions(),
+        meals: getMeals(),
+        savedMeals: getSavedMeals(),
+        settings: getSettings(),
+        draft: getDraft()
+      }
+    };
+    const json = JSON.stringify(payload, null, 2);
+    const name = `adam-agam-${cfg.id}-${dayKey()}.json`;
+    const file = new File([json], name, { type: 'application/json' });
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'גיבוי ADAM AGAM' });
+        toast('הגיבוי מוכן ✓');
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    toast('קובץ הגיבוי נשמר ✓');
+  }
+
+  function importData(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const p = JSON.parse(reader.result);
+        const d = p && p.data;
+        if (!d || !Array.isArray(d.sessions)) throw new Error('bad');
+        if (!confirm(`לשחזר גיבוי מ-${fmtDate(p.exportedAt)}? הנתונים שבטלפון יוחלפו בנתונים מהקובץ.`)) return;
+        save('sessions', d.sessions);
+        save('meals', d.meals || {});
+        save('savedMeals', d.savedMeals || []);
+        save('settings', d.settings || {});
+        if (d.draft) save('draft', d.draft); else localStorage.removeItem(key('draft'));
+        toast('הנתונים שוחזרו ✓');
+        renderAll();
+      } catch {
+        toast('הקובץ לא תקין');
+      } finally {
+        $('#import-file') && ($('#import-file').value = '');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  /* ================================================================
+     מסך 3: קלוריות וחלבון
+     ================================================================ */
+  function renderFood() {
+    const goal = cfg.nutrition;
+    const meals = getMeals();
+    const today = meals[dayKey()] || [];
+    const kcal = today.reduce((a, m) => a + (m.kcal || 0), 0);
+    const prot = today.reduce((a, m) => a + (m.protein || 0), 0);
+    const saved = getSavedMeals();
+
+    const meter = (label, val, target, unit, cls) => {
+      const pct = Math.min(100, (val / target) * 100);
+      const left = Math.round(target - val);
+      return `<div class="meter">
+        <div class="meter-top"><span>${label}</span><span><b>${fmtNum(Math.round(val))}</b> <span class="muted">/ ${fmtNum(target)} ${unit}</span></span></div>
+        <div class="meter-bar"><div class="meter-fill ${cls} ${val > target ? 'over' : ''}" style="width:${pct}%"></div></div>
+        <div class="muted small-text" style="margin-top:4px">${left > 0 ? `נשארו ${fmtNum(left)} ${unit}` : `עברת את היעד ב-${fmtNum(-left)} ${unit}`}</div>
+      </div>`;
+    };
+
+    // היסטוריה: 14 הימים האחרונים שיש בהם נתונים (בלי היום)
+    const days = Object.keys(meals).filter((k) => k !== dayKey() && (meals[k] || []).length)
+      .sort().reverse().slice(0, 14);
+
+    $('#screen-food').innerHTML = `
+      <div class="card accent">
+        <div class="client-head">
+          <div class="client-name">היום</div>
+          <div class="muted small-text">${esc(fmtDate(new Date()))}</div>
+        </div>
+        ${meter('קלוריות', kcal, goal.calories, 'קק״ל', '')}
+        ${meter('חלבון', prot, goal.protein, 'גרם', 'protein')}
+      </div>
+
+      ${saved.length ? `
+        <div class="section-title"><h2>ארוחות קבועות</h2><span class="muted">לחיצה מוסיפה להיום</span></div>
+        <div class="card"><div class="quick">
+          ${saved.map((m) => `<div class="quick-item">
+            <button type="button" class="btn ghost" data-quick="${m.id}">${esc(m.name)}<small>${m.kcal} קק״ל · ${m.protein} ג׳ חלבון</small></button>
+            <button type="button" class="quick-del" data-unsave="${m.id}" aria-label="הסר ארוחה קבועה">×</button>
+          </div>`).join('')}
+        </div></div>` : ''}
+
+      <div class="section-title"><h2>הוספת ארוחה</h2></div>
+      <form class="card" id="meal-form" autocomplete="off">
+        <div class="form-grid">
+          <input class="input full" name="name" placeholder="שם הארוחה (למשל: חביתה ולחם)" enterkeyhint="next">
+          <input class="input" name="kcal" type="number" inputmode="numeric" min="0" placeholder="קלוריות" required>
+          <input class="input" name="protein" type="number" inputmode="decimal" min="0" step="0.5" placeholder="חלבון (גרם)">
+          <label class="check full"><input type="checkbox" name="fav"> לשמור כארוחה קבועה</label>
+          <button type="submit" class="btn block full">+ הוסף</button>
+        </div>
+      </form>
+
+      <div class="section-title"><h2>מה אכלתי היום</h2><span class="muted">${today.length} ארוחות</span></div>
+      <div class="card">
+        ${today.length ? today.map((m) => `
+          <div class="meal-row">
+            <div><b>${esc(m.name)}</b><div class="muted small-text">${m.kcal} קק״ל · ${m.protein} ג׳ חלבון · ${esc(m.time || '')}</div></div>
+            <button type="button" class="x" data-del-meal="${m.id}" aria-label="מחק">×</button>
+          </div>`).join('') : '<div class="muted center">עוד לא נרשמה ארוחה היום</div>'}
+      </div>
+
+      <div class="section-title"><h2>ימים אחרונים</h2></div>
+      <div class="card">
+        ${days.length ? days.map((k) => {
+          const list = meals[k];
+          const c = list.reduce((a, m) => a + (m.kcal || 0), 0);
+          const p = list.reduce((a, m) => a + (m.protein || 0), 0);
+          return `<div class="day-row">
+            <b>${esc(fmtDate(parseDay(k)))}</b>
+            <span>${fmtNum(Math.round(c))} <span class="muted small-text">קק״ל</span></span>
+            <span class="${p >= goal.protein ? 'ok' : ''}">${fmtNum(Math.round(p))} <span class="muted small-text">ג׳</span></span>
+          </div>`;
+        }).join('') : '<div class="muted center">כאן יופיעו הימים הקודמים</div>'}
+      </div>
+
+      <p class="disclaimer">הערכה כללית, לא ייעוץ תזונתי או רפואי.</p>
+    `;
+  }
+
+  function addMeal(m) {
+    const meals = getMeals();
+    const k = dayKey();
+    (meals[k] = meals[k] || []).push({
+      id: uid(), name: m.name || 'ארוחה', kcal: Math.round(m.kcal || 0), protein: Math.round((m.protein || 0) * 10) / 10,
+      time: new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })
+    });
+    save('meals', meals);
+  }
+
+  const elFood = $('#screen-food');
+  elFood.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const m = { name: f.name.value.trim(), kcal: num(f.kcal.value) || 0, protein: num(f.protein.value) || 0 };
+    if (!m.kcal && !m.protein) { toast('נא למלא קלוריות או חלבון'); return; }
+    addMeal(m);
+    if (f.fav.checked) {
+      const saved = getSavedMeals();
+      saved.push({ id: uid(), name: m.name || 'ארוחה', kcal: Math.round(m.kcal), protein: m.protein });
+      save('savedMeals', saved);
+    }
+    toast('נוסף ✓');
+    renderFood();
+  });
+  elFood.addEventListener('click', (e) => {
+    const q = e.target.closest('[data-quick]');
+    if (q) {
+      const m = getSavedMeals().find((x) => x.id === q.dataset.quick);
+      if (m) { addMeal(m); toast(`${m.name} נוסף ✓`); renderFood(); }
+      return;
+    }
+    const u = e.target.closest('[data-unsave]');
+    if (u) {
+      if (confirm('להסיר מהארוחות הקבועות?')) { save('savedMeals', getSavedMeals().filter((x) => x.id !== u.dataset.unsave)); renderFood(); }
+      return;
+    }
+    const d = e.target.closest('[data-del-meal]');
+    if (d) {
+      const meals = getMeals();
+      const k = dayKey();
+      meals[k] = (meals[k] || []).filter((x) => x.id !== d.dataset.delMeal);
+      save('meals', meals);
+      renderFood();
+    }
+  });
+
+  /* ================================================================
+     טיימר מנוחה
+     ================================================================ */
+  const Timer = (() => {
+    let end = 0, iv = null, hideT = null, ctx = null;
+    const box = $('#timer'), digits = $('#timer-digits'), label = $('#timer-label');
+
+    // באייפון אפשר להפעיל צליל רק אחרי לחיצה, אז "פותחים" את הצליל בלחיצה על התחלה
+    function unlockAudio() {
+      try {
+        ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+        if (ctx.state === 'suspended') ctx.resume();
+        const b = ctx.createBuffer(1, 1, 22050), s = ctx.createBufferSource();
+        s.buffer = b; s.connect(ctx.destination); s.start(0);
+      } catch { /* בלי צליל */ }
+    }
+    function beep() {
+      if (!ctx) return;
+      const t0 = ctx.currentTime;
+      [0, 0.3, 0.6].forEach((dt, i) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'sine';
+        o.frequency.value = i === 2 ? 1320 : 880;
+        g.gain.setValueAtTime(0.0001, t0 + dt);
+        g.gain.exponentialRampToValueAtTime(0.5, t0 + dt + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.22);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(t0 + dt); o.stop(t0 + dt + 0.25);
+      });
+    }
+    const fmt = (s) => `${Math.floor(s / 60)}:${pad(s % 60)}`;
+    function tick() {
+      const left = Math.ceil((end - Date.now()) / 1000);
+      if (left <= 0) return finish();
+      digits.textContent = fmt(left);
+    }
+    function start(seconds, name) {
+      unlockAudio();
+      clearInterval(iv); clearTimeout(hideT);
+      end = Date.now() + seconds * 1000;
+      label.textContent = `מנוחה · ${name || ''}`;
+      box.classList.remove('hidden', 'finished');
+      document.body.classList.add('timer-on');
+      tick();
+      iv = setInterval(tick, 250);
+    }
+    function finish() {
+      clearInterval(iv); iv = null;
+      digits.textContent = '0:00';
+      label.textContent = 'המנוחה נגמרה. לסט הבא! 💪';
+      box.classList.add('finished');
+      beep();
+      if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 400]);
+      hideT = setTimeout(stop, 6000);
+    }
+    function stop() {
+      clearInterval(iv); clearTimeout(hideT); iv = null;
+      box.classList.add('hidden');
+      box.classList.remove('finished');
+      document.body.classList.remove('timer-on');
+    }
+    function adjust(sec) {
+      if (!iv) return;
+      end = Math.max(Date.now() + 1000, end + sec * 1000);
+      tick();
+    }
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-timer]');
+      if (!b) return;
+      const a = b.dataset.timer;
+      if (a === 'stop') stop(); else adjust(parseInt(a, 10));
+    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && iv) tick(); });
+    return { start, stop };
+  })();
+
+  /* ================================================================
+     ניווט והפעלה
+     ================================================================ */
+  function showTab(name) {
+    $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+    $$('.screen').forEach((s) => s.classList.toggle('active', s.id === `screen-${name}`));
+    if (name === 'food') renderFood(); // היום יכול להתחלף כשהאפליקציה פתוחה
+    if (name === 'log' && !getDraft()) { if (logView !== 'done') renderLog(); }
+    window.scrollTo(0, 0);
+    try { sessionStorage.setItem('aa-tab', name); } catch { /* */ }
+  }
+  $$('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
+
+  function renderAll() { renderPlan(); renderLog(); renderFood(); }
+
+  async function init() {
+    try {
+      const res = await fetch('data/client.json', { cache: 'no-cache' });
+      cfg = await res.json();
+    } catch {
+      $('#screen-plan').innerHTML = '<div class="card center">לא הצלחתי לטעון את התוכנית. נסה לפתוח שוב עם אינטרנט.</div>';
+      return;
+    }
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persist().catch(() => {});
+    }
+    renderAll();
+    let tab = 'plan';
+    try { tab = sessionStorage.getItem('aa-tab') || 'plan'; } catch { /* */ }
+    if (getDraft()) tab = 'log'; // אימון באמצע? חוזרים אליו
+    showTab(tab);
+  }
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
+  init();
+})();
