@@ -637,6 +637,7 @@
         sessions: getSessions(),
         meals: getMeals(),
         savedMeals: getSavedMeals(),
+        barcodes: load('barcodes', {}),
         settings: getSettings(),
         draft: getDraft()
       }
@@ -674,6 +675,7 @@
         save('sessions', d.sessions);
         save('meals', d.meals || {});
         save('savedMeals', d.savedMeals || []);
+        save('barcodes', d.barcodes || {});
         save('settings', d.settings || {});
         if (d.draft) save('draft', d.draft); else localStorage.removeItem(key('draft'));
         toast('הנתונים שוחזרו ✓');
@@ -732,6 +734,9 @@
         </div></div>` : ''}
 
       <div class="section-title"><h2>הוספת ארוחה</h2></div>
+      <div class="scan-actions">
+        <button type="button" class="btn big" id="open-scanner">▥ סריקת ברקוד</button>
+      </div>
       <form class="card" id="meal-form" autocomplete="off">
         <div class="form-grid">
           <input class="input full" name="name" placeholder="שם הארוחה (למשל: חביתה ולחם)" enterkeyhint="next">
@@ -795,6 +800,7 @@
     renderFood();
   });
   elFood.addEventListener('click', (e) => {
+    if (e.target.closest('#open-scanner')) return Scanner.open();
     const q = e.target.closest('[data-quick]');
     if (q) {
       const m = getSavedMeals().find((x) => x.id === q.dataset.quick);
@@ -815,6 +821,324 @@
       renderFood();
     }
   });
+
+
+  /* ================================================================
+     סריקת ברקוד
+     זיהוי: BarcodeDetector כשיש (אנדרואיד), אחרת ZXing (אייפון).
+     מידע תזונתי: Open Food Facts (מאגר פתוח וחינמי). מוצר שלא נמצא,
+     ממלאים פעם אחת והאפליקציה זוכרת אותו בטלפון.
+     ================================================================ */
+  const getBarcodes = () => load('barcodes', {});
+
+  function loadZXing() {
+    if (window.ZXing) return Promise.resolve(window.ZXing);
+    if (loadZXing._p) return loadZXing._p;
+    loadZXing._p = new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = 'js/vendor/zxing.min.js';
+      s.onload = () => res(window.ZXing);
+      s.onerror = () => { loadZXing._p = null; rej(new Error('zxing')); };
+      document.head.appendChild(s);
+    });
+    return loadZXing._p;
+  }
+
+  // מפענח ברקוד מתוך canvas. מחזיר מחרוזת או null.
+  let zxReader = null;
+  function zxDecode(ZX, canvas) {
+    if (!zxReader) {
+      zxReader = new ZX.MultiFormatReader();
+      const hints = new Map();
+      hints.set(ZX.DecodeHintType.POSSIBLE_FORMATS, [
+        ZX.BarcodeFormat.EAN_13, ZX.BarcodeFormat.EAN_8, ZX.BarcodeFormat.UPC_A,
+        ZX.BarcodeFormat.UPC_E, ZX.BarcodeFormat.CODE_128
+      ]);
+      hints.set(ZX.DecodeHintType.TRY_HARDER, true);
+      zxReader.setHints(hints);
+    }
+    try {
+      const src = new ZX.HTMLCanvasElementLuminanceSource(canvas);
+      return zxReader.decodeWithState(new ZX.BinaryBitmap(new ZX.HybridBinarizer(src))).getText();
+    } catch { return null; }
+  }
+
+  const Scanner = (() => {
+    const box = $('#scanner'), video = $('#scan-video'), status = $('#scan-status');
+    const canvas = document.createElement('canvas');
+    const cctx = canvas.getContext('2d', { willReadFrequently: true });
+    let stream = null, timer = null, detector = null, ZX = null, done = false;
+
+    async function open() {
+      done = false;
+      box.classList.remove('hidden', 'found');
+      status.textContent = 'מפעיל מצלמה…';
+      try {
+        if ('BarcodeDetector' in window) {
+          const fm = await window.BarcodeDetector.getSupportedFormats();
+          if (fm.includes('ean_13')) detector = new window.BarcodeDetector({ formats: fm.filter((f) => ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'].includes(f)) });
+        }
+      } catch { detector = null; }
+      if (!detector) loadZXing().then((z) => { ZX = z; }).catch(() => {});
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+        status.textContent = 'מחפש ברקוד…';
+        timer = setInterval(scanFrame, 220);
+      } catch {
+        status.textContent = 'אין גישה למצלמה. אפשר לצלם תמונה של הברקוד או להקליד את המספר.';
+      }
+    }
+
+    function stopCamera() {
+      clearInterval(timer); timer = null;
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      stream = null;
+      video.srcObject = null;
+    }
+    function close() { stopCamera(); box.classList.add('hidden'); }
+
+    async function scanFrame() {
+      if (done || !video.videoWidth) return;
+      try {
+        if (detector) {
+          const r = await detector.detect(video);
+          if (r && r.length) return found(r[0].rawValue);
+          return;
+        }
+        if (!ZX) return;
+        // חותכים את אזור המסגרת במרכז, כך שהפענוח מהיר יותר
+        const vw = video.videoWidth, vh = video.videoHeight;
+        const cw = Math.round(vw * 0.8), ch = Math.round(vh * 0.45);
+        canvas.width = cw; canvas.height = ch;
+        cctx.drawImage(video, (vw - cw) / 2, (vh - ch) / 2, cw, ch, 0, 0, cw, ch);
+        const code = zxDecode(ZX, canvas);
+        if (code) found(code);
+      } catch { /* ממשיכים לנסות */ }
+    }
+
+    function found(code) {
+      if (done) return;
+      done = true;
+      box.classList.add('found');
+      status.textContent = `נמצא: ${code}`;
+      if (navigator.vibrate) navigator.vibrate(120);
+      setTimeout(() => { close(); Product.show(code); }, 250);
+    }
+
+    // צילום תמונה של הברקוד (גיבוי כשהמצלמה החיה לא עובדת)
+    async function fromPhoto(file) {
+      if (!file) return;
+      status.textContent = 'קורא את התמונה…';
+      try {
+        const img = await new Promise((res, rej) => {
+          const i = new Image();
+          i.onload = () => res(i); i.onerror = rej;
+          i.src = URL.createObjectURL(file);
+        });
+        let code = null;
+        if (detector) {
+          const r = await detector.detect(img).catch(() => []);
+          code = r && r[0] && r[0].rawValue;
+        }
+        if (!code) {
+          ZX = ZX || await loadZXing();
+          for (const max of [1600, 1000, 2400]) {
+            const s = Math.min(1, max / Math.max(img.width, img.height));
+            canvas.width = Math.round(img.width * s); canvas.height = Math.round(img.height * s);
+            cctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            code = zxDecode(ZX, canvas);
+            if (code) break;
+          }
+        }
+        URL.revokeObjectURL(img.src);
+        if (code) found(code);
+        else status.textContent = 'לא זיהיתי ברקוד בתמונה. נסו שוב מקרוב, עם תאורה טובה.';
+      } catch {
+        status.textContent = 'לא הצלחתי לקרוא את התמונה.';
+      }
+    }
+
+    $('#scan-close').addEventListener('click', close);
+    $('#scan-photo').addEventListener('change', (e) => { fromPhoto(e.target.files[0]); e.target.value = ''; });
+    $('#scan-manual').addEventListener('click', () => {
+      const code = (prompt('מספר הברקוד (הספרות שמתחת לפסים):') || '').replace(/\D/g, '');
+      if (code.length >= 6) { done = false; found(code); }
+    });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && stream) close(); });
+    return { open, close };
+  })();
+
+  /* ---------- מידע על מוצר ---------- */
+  async function lookupProduct(code) {
+    const local = getBarcodes()[code];
+    if (local) return local;
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 9000);
+    try {
+      const fields = 'product_name,product_name_he,generic_name,brands,nutriments,serving_quantity,product_quantity';
+      const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=${fields}`, { signal: ctrl.signal });
+      if (res.status === 404) return { code, notFound: true };
+      if (!res.ok) throw new Error('http');
+      const j = await res.json();
+      if (j.status !== 1 || !j.product) return { code, notFound: true };
+      const p = j.product, n = p.nutriments || {};
+      const f = (v) => { const x = parseFloat(v); return isNaN(x) ? null : x; };
+      let kcal100 = f(n['energy-kcal_100g']);
+      if (kcal100 == null && f(n.energy_100g) != null) kcal100 = f(n.energy_100g) / 4.184;
+      let prot100 = f(n.proteins_100g);
+      const servingG = f(p.serving_quantity);
+      // אין ערכים ל-100 גרם, אבל יש למנה → מחשבים
+      if (kcal100 == null && servingG && f(n['energy-kcal_serving']) != null) kcal100 = f(n['energy-kcal_serving']) / servingG * 100;
+      if (prot100 == null && servingG && f(n.proteins_serving) != null) prot100 = f(n.proteins_serving) / servingG * 100;
+      const name = [p.product_name_he || p.product_name || p.generic_name, p.brands && p.brands.split(',')[0]]
+        .filter(Boolean).join(' · ') || 'מוצר';
+      if (kcal100 == null && prot100 == null) return { code, notFound: true, name, noNutrition: true };
+      return {
+        code, name, source: 'off',
+        per100: { kcal: kcal100 || 0, protein: prot100 || 0 },
+        servingG: servingG || null,
+        packageG: f(p.product_quantity) || null
+      };
+    } catch (err) {
+      return { code, error: navigator.onLine === false || (err && err.name === 'AbortError') ? 'offline' : 'error' };
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
+  const Product = (() => {
+    const wrap = $('#sheet-wrap'), sheet = $('#sheet');
+    let cur = null;
+
+    function close() { wrap.classList.add('hidden'); sheet.innerHTML = ''; cur = null; }
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+
+    async function show(code) {
+      wrap.classList.remove('hidden');
+      sheet.innerHTML = `<h3>מחפש את המוצר…</h3><div class="muted">ברקוד ${esc(code)}</div><div class="spinner"></div>`;
+      const p = await lookupProduct(code);
+      cur = p;
+      if (p.error) return renderError(p);
+      if (p.notFound) return renderManual(p);
+      // שומרים בטלפון, כדי שבפעם הבאה זה יעבוד גם בלי אינטרנט
+      if (p.source === 'off') { const b = getBarcodes(); b[code] = { ...p, source: 'saved' }; save('barcodes', b); }
+      renderFound(p);
+    }
+
+    function renderError(p) {
+      sheet.innerHTML = `
+        <h3>${p.error === 'offline' ? 'אין חיבור לאינטרנט' : 'לא הצלחתי לבדוק את המוצר'}</h3>
+        <p class="muted">כדי לזהות מוצר חדש צריך אינטרנט. אפשר לנסות שוב, או למלא ידנית והאפליקציה תזכור את הברקוד.</p>
+        <div class="btn-row">
+          <button type="button" class="btn" data-sh="retry">נסה שוב</button>
+          <button type="button" class="btn ghost" data-sh="manual">מילוי ידני</button>
+        </div>
+        <div style="height:10px"></div>
+        <button type="button" class="btn block ghost small" data-sh="close">ביטול</button>`;
+    }
+
+    // מוצר שלא במאגר: ממלאים ערכים ליחידה אחת, והאפליקציה זוכרת
+    function renderManual(p) {
+      sheet.innerHTML = `
+        <h3>${p.noNutrition ? 'אין ערכים תזונתיים במאגר' : 'המוצר לא נמצא במאגר'}</h3>
+        <p class="muted" style="margin-top:0">ממלאים פעם אחת לפי התווית, ומהסריקה הבאה זה יירשם אוטומטית.</p>
+        <div class="form-grid">
+          <input class="input full" id="m-name" placeholder="שם המוצר" value="${esc(p.name || '')}">
+          <input class="input" id="m-kcal" type="number" inputmode="numeric" min="0" placeholder="קלוריות ליחידה">
+          <input class="input" id="m-prot" type="number" inputmode="decimal" min="0" step="0.5" placeholder="חלבון ליחידה (ג׳)">
+        </div>
+        <p class="muted small-text">"יחידה" = מה שאוכלים בפעם אחת, למשל גביע שלם.</p>
+        <button type="button" class="btn block big" data-sh="save-manual">שמור והוסף להיום</button>
+        <div style="height:10px"></div>
+        <button type="button" class="btn block ghost small" data-sh="close">ביטול</button>
+        <div class="source-note">ברקוד ${esc(p.code)}</div>`;
+      $('#m-name', sheet).focus();
+    }
+
+    function renderFound(p) {
+      const byWeight = !!p.per100;
+      const presets = [];
+      if (byWeight) {
+        if (p.packageG && p.packageG <= 1500) presets.push({ label: `אריזה שלמה (${p.packageG} ג׳)`, v: p.packageG });
+        if (p.servingG && p.servingG !== p.packageG) presets.push({ label: `מנה (${p.servingG} ג׳)`, v: p.servingG });
+        presets.push({ label: '100 ג׳', v: 100 });
+      }
+      const def = byWeight ? (p.packageG && p.packageG <= 1500 ? p.packageG : (p.servingG || 100)) : 1;
+      sheet.innerHTML = `
+        <h3>${esc(p.name)}</h3>
+        <div class="per100">${byWeight
+          ? `ל-100 ג׳: ${Math.round(p.per100.kcal)} קק״ל · ${Math.round(p.per100.protein * 10) / 10} ג׳ חלבון`
+          : `ליחידה: ${p.perUnit.kcal} קק״ל · ${p.perUnit.protein} ג׳ חלבון`}</div>
+        <span class="label-mini">כמה אכלת?</span>
+        <div class="amount-row">
+          <input class="input" id="p-amount" type="number" inputmode="decimal" min="0" step="${byWeight ? 1 : 0.5}" value="${def}">
+          <span class="unit">${byWeight ? 'גרם' : 'יחידות'}</span>
+        </div>
+        ${presets.length ? `<div class="presets">${presets.map((x) => `<button type="button" class="btn ghost small" data-preset="${x.v}">${x.label}</button>`).join('')}</div>` : ''}
+        <div class="result">
+          <label><span>קלוריות</span><input id="p-kcal" type="number" inputmode="numeric"></label>
+          <label><span>חלבון (ג׳)</span><input id="p-prot" type="number" inputmode="decimal" step="0.1"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="p-fav"> לשמור כארוחה קבועה</label>
+        <button type="button" class="btn block big" data-sh="add">+ הוסף להיום</button>
+        <div style="height:10px"></div>
+        <button type="button" class="btn block ghost small" data-sh="close">ביטול</button>
+        <div class="source-note">${p.source === 'local'
+          ? 'נשמר אצלך בטלפון'
+          : 'מקור: Open Food Facts. כדאי לוודא מול התווית.'} · ברקוד ${esc(p.code)}</div>`;
+      calc();
+    }
+
+    function calc() {
+      const a = num($('#p-amount', sheet).value) || 0;
+      const base = cur.per100 ? { k: cur.per100.kcal / 100, p: cur.per100.protein / 100 } : { k: cur.perUnit.kcal, p: cur.perUnit.protein };
+      $('#p-kcal', sheet).value = Math.round(base.k * a);
+      $('#p-prot', sheet).value = Math.round(base.p * a * 10) / 10;
+    }
+
+    function finishAdd(m, fav) {
+      addMeal(m);
+      if (fav) {
+        const s = getSavedMeals();
+        s.push({ id: uid(), name: m.name, kcal: Math.round(m.kcal), protein: m.protein });
+        save('savedMeals', s);
+      }
+      close();
+      toast(`${m.name} נוסף ✓`);
+      renderFood();
+    }
+
+    sheet.addEventListener('input', (e) => { if (e.target.id === 'p-amount') calc(); });
+    sheet.addEventListener('click', (e) => {
+      const pr = e.target.closest('[data-preset]');
+      if (pr) { $('#p-amount', sheet).value = pr.dataset.preset; calc(); return; }
+      const b = e.target.closest('[data-sh]');
+      if (!b) return;
+      const a = b.dataset.sh;
+      if (a === 'close') return close();
+      if (a === 'retry') return show(cur.code);
+      if (a === 'manual') return renderManual(cur);
+      if (a === 'save-manual') {
+        const name = $('#m-name', sheet).value.trim() || 'מוצר';
+        const kcal = num($('#m-kcal', sheet).value), protein = num($('#m-prot', sheet).value);
+        if (kcal == null && protein == null) { toast('נא למלא קלוריות או חלבון'); return; }
+        const rec = { code: cur.code, name, source: 'local', perUnit: { kcal: kcal || 0, protein: protein || 0 } };
+        const bc = getBarcodes(); bc[cur.code] = rec; save('barcodes', bc);
+        return finishAdd({ name, kcal: kcal || 0, protein: protein || 0 }, false);
+      }
+      if (a === 'add') {
+        const kcal = num($('#p-kcal', sheet).value) || 0, protein = num($('#p-prot', sheet).value) || 0;
+        if (!kcal && !protein) { toast('הכמות יוצאת 0'); return; }
+        finishAdd({ name: cur.name, kcal, protein }, $('#p-fav', sheet).checked);
+      }
+    });
+    return { show, close };
+  })();
 
   /* ================================================================
      טיימר מנוחה
