@@ -739,9 +739,11 @@
       </div>
       <form class="card" id="meal-form" autocomplete="off">
         <div class="form-grid">
-          <input class="input full" name="name" placeholder="שם הארוחה (למשל: חביתה ולחם)" enterkeyhint="next">
-          <input class="input" name="kcal" type="number" inputmode="numeric" min="0" placeholder="קלוריות" required>
-          <input class="input" name="protein" type="number" inputmode="decimal" min="0" step="0.5" placeholder="חלבון (גרם)">
+          <input class="input full" name="name" placeholder="מה אכלת? למשל: 3 תותים ובננה" enterkeyhint="done">
+          <div class="est full hidden" id="est"></div>
+          <label class="field"><span>קלוריות</span><input class="input" name="kcal" type="number" inputmode="numeric" min="0" placeholder="0"></label>
+          <label class="field"><span>חלבון (גרם)</span><input class="input" name="protein" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0"></label>
+          <p class="muted small-text full" style="margin:0">רושמים מה אכלת והחישוב נעשה לבד לפי ערכים ממוצעים. יודע את המספרים? אפשר לרשום אותם, והם אלה שיישמרו.</p>
           <label class="check full"><input type="checkbox" name="fav"> לשמור כארוחה קבועה</label>
           <button type="submit" class="btn block full">+ הוסף</button>
         </div>
@@ -785,6 +787,40 @@
   }
 
   const elFood = $('#screen-food');
+  // הערכה אוטומטית מהטקסט. אם המתאמן הקליד קלוריות או חלבון בעצמו, לא דורסים.
+  function updateEstimate() {
+    const f = $('#meal-form');
+    if (!f || !window.FoodCalc) return;
+    const box = $('#est');
+    const text = f.name.value.trim();
+    const r = text ? FoodCalc.estimate(text) : null;
+    [['kcal', r ? r.kcal : ''], ['protein', r ? r.protein : '']].forEach(([n, v]) => {
+      const inp = f[n];
+      if (inp.dataset.manual) return;
+      inp.value = r && r.items.length ? v : '';
+      inp.classList.toggle('auto', !!(r && r.items.length));
+    });
+    if (!r || (!r.items.length && !r.unknown.length)) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+    const manual = f.kcal.dataset.manual || f.protein.dataset.manual;
+    box.innerHTML = `
+      ${r.items.map((x) => `<div class="est-row"><span>${esc(x.label)} <span class="muted">· ${x.grams} ג׳</span></span><span>${x.kcal} קק״ל · ${x.protein} ג׳</span></div>`).join('')}
+      ${r.items.length > 1 ? `<div class="est-row est-total"><span>סה״כ</span><span>${r.kcal} קק״ל · ${r.protein} ג׳</span></div>` : ''}
+      ${r.unknown.length ? `<div class="est-miss">${r.items.length ? 'לא נספר' : 'לא מצאתי במאגר'}: ${esc(r.unknown.join(', '))}. ${r.items.length ? 'אפשר להוסיף את זה למספרים ידנית.' : 'רשמו קלוריות וחלבון ידנית.'}</div>` : ''}
+      ${r.items.length ? `<div class="muted small-text">${manual ? 'נשמרים המספרים שרשמת.' : 'הערכה ממוצעת. אפשר לתקן את המספרים.'}</div>` : ''}`;
+    box.classList.remove('hidden');
+  }
+
+  elFood.addEventListener('input', (e) => {
+    const f = e.target.form;
+    if (!f || f.id !== 'meal-form') return;
+    if (e.target.name === 'name') return updateEstimate();
+    if (e.target.name === 'kcal' || e.target.name === 'protein') {
+      if (e.target.value === '') delete e.target.dataset.manual; else e.target.dataset.manual = '1';
+      e.target.classList.remove('auto');
+      updateEstimate();
+    }
+  });
+
   elFood.addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
@@ -1235,6 +1271,7 @@
     try {
       const res = await fetch('data/client.json', { cache: 'no-cache' });
       cfg = await res.json();
+      fetch('data/foods.json').then((r) => r.json()).then((d) => window.FoodCalc && FoodCalc.setFoods(d.foods)).catch(() => {});
     } catch {
       $('#screen-plan').innerHTML = '<div class="card center">לא הצלחתי לטעון את התוכנית. נסה לפתוח שוב עם אינטרנט.</div>';
       return;

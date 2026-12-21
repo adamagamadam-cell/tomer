@@ -1,15 +1,17 @@
 // Service worker: האפליקציה עובדת גם בלי אינטרנט.
 // כשמעדכנים קבצים באתר, מעלים את המספר כאן כדי שהטלפון ימשוך גרסה חדשה.
-const CACHE = 'adam-agam-v2';
+const CACHE = 'adam-agam-v3';
 
 const ASSETS = [
   './',
   './index.html',
   './css/style.css',
   './js/app.js',
+  './js/foods.js',
   './js/vendor/zxing.min.js',
   './manifest.json',
   './data/client.json',
+  './data/foods.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
