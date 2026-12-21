@@ -808,6 +808,8 @@
       <div class="section-title"><h2>הוספת ארוחה</h2></div>
       <div class="scan-actions">
         <button type="button" class="btn big" id="open-scanner">▥ סריקת ברקוד</button>
+        ${syncUrl() && !(cfg.photo && cfg.photo.enabled === false) ? `<button type="button" class="btn big ghost" id="open-photo">📷 צילום ארוחה</button>
+        <input type="file" id="photo-input" accept="image/*" capture="environment" hidden>` : ''}
       </div>
       <form class="card" id="meal-form" autocomplete="off">
         <div class="form-grid">
@@ -895,6 +897,73 @@
     }
   });
 
+  /* צילום ארוחה: התמונה מוקטנת בטלפון ונשלחת לסקריפט של הגיליון, שם Claude
+     מעריך מה יש בצלחת. המספרים נכנסים לטופס, והמתאמן מאשר או מתקן. */
+  function shrinkImage(file, max = 1024) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.naturalWidth * k);
+        c.height = Math.round(img.naturalHeight * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        res(c.toDataURL('image/jpeg', 0.8).split(',')[1]);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('image')); };
+      img.src = url;
+    });
+  }
+
+  const PHOTO_ERRORS = {
+    no_key: 'צילום ארוחה עוד לא הופעל אצל המאמן.',
+    bad_key: 'יש בעיה בהגדרות הצילום אצל המאמן.',
+    no_credit: 'הקרדיט לצילום נגמר. אפשר לרשום ידנית בינתיים.',
+    limit: 'הגעתם למכסת הצילומים להיום. אפשר לרשום ידנית.',
+    refusal: 'לא הצלחתי לנתח את התמונה. נסו שוב או רשמו ידנית.',
+    bad_image: 'התמונה לא תקינה. נסו לצלם שוב.'
+  };
+
+  async function analyzePhoto(file) {
+    const f = $('#meal-form');
+    const box = $('#est');
+    if (!navigator.onLine) { toast('צילום ארוחה צריך אינטרנט'); return; }
+    box.classList.remove('hidden');
+    box.innerHTML = '<div class="est-row"><span>מנתח את התמונה…</span></div><div class="spinner"></div>';
+    try {
+      const image = await shrinkImage(file);
+      const res = await fetch(syncUrl(), {
+        method: 'POST',
+        body: JSON.stringify({ action: 'photo', client: { id: cfg.id, name: cfg.client.name }, mime: 'image/jpeg', image, hint: f.name.value.trim() })
+      });
+      const ans = await res.json();
+      if (!ans || !ans.ok) throw new Error((ans && ans.error) || 'api');
+      const r = ans.result;
+      if (!r.is_food || !r.items.length) {
+        box.innerHTML = '<div class="est-miss">לא זיהיתי אוכל בתמונה. נסו לצלם את הצלחת מלמעלה, עם אור טוב.</div>';
+        return;
+      }
+      f.name.value = r.items.map((x) => x.name).join(', ');
+      f.kcal.value = Math.round(r.kcal);
+      f.protein.value = Math.round(r.protein * 10) / 10;
+      [f.kcal, f.protein].forEach((inp) => { inp.dataset.manual = '1'; inp.classList.add('auto'); });
+      box.innerHTML = `
+        ${r.items.map((x) => `<div class="est-row"><span>${esc(x.name)} <span class="muted">· ${Math.round(x.grams)} ג׳</span></span><span>${Math.round(x.kcal)} קק״ל · ${Math.round(x.protein * 10) / 10} ג׳</span></div>`).join('')}
+        ${r.items.length > 1 ? `<div class="est-row est-total"><span>סה״כ</span><span>${Math.round(r.kcal)} קק״ל · ${Math.round(r.protein * 10) / 10} ג׳</span></div>` : ''}
+        ${r.note ? `<div class="est-miss">${esc(r.note)}</div>` : ''}
+        <div class="muted small-text">📷 הערכה לפי התמונה. בדקו ותקנו לפני שמוסיפים.</div>`;
+    } catch (err) {
+      const msg = PHOTO_ERRORS[err.message] || 'לא הצלחתי לנתח את התמונה. בדקו את החיבור ונסו שוב.';
+      box.innerHTML = `<div class="est-miss">${esc(msg)}</div>`;
+    }
+  }
+
+  elFood.addEventListener('change', (e) => {
+    if (e.target.id === 'photo-input' && e.target.files && e.target.files[0]) analyzePhoto(e.target.files[0]);
+  });
+
   elFood.addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
@@ -911,6 +980,7 @@
   });
   elFood.addEventListener('click', (e) => {
     if (e.target.closest('#open-scanner')) return Scanner.open();
+    if (e.target.closest('#open-photo')) { const i = $('#photo-input'); i.value = ''; return i.click(); }
     const q = e.target.closest('[data-quick]');
     if (q) {
       const m = getSavedMeals().find((x) => x.id === q.dataset.quick);
