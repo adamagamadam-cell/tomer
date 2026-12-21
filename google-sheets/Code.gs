@@ -9,7 +9,8 @@ const TZ = 'Asia/Jerusalem';
 const TABS = {
   meals:    { name: 'ארוחות',  headers: ['מזהה', 'מתאמן', 'תאריך', 'שעה', 'מה אכל', 'קלוריות', 'חלבון (ג)', 'עודכן'] },
   workouts: { name: 'אימונים', headers: ['מזהה', 'מתאמן', 'תאריך', 'שעה', 'אימון', 'שבוע', 'כאב בברך', 'הערות', 'תרגילים', 'עודכן'] },
-  sets:     { name: 'סטים',    headers: ['מזהה אימון', 'מתאמן', 'תאריך', 'תרגיל', 'סט', 'משקל (ק"ג)', 'חזרות / שניות'] }
+  sets:     { name: 'סטים',    headers: ['מזהה אימון', 'מתאמן', 'תאריך', 'תרגיל', 'סט', 'משקל (ק"ג)', 'חזרות / שניות'] },
+  users:    { name: 'מתאמנים', headers: ['מייל', 'שם', 'נרשם', 'פעילות אחרונה'], showId: true }
 };
 
 function doPost(e) {
@@ -21,12 +22,16 @@ function doPost(e) {
   }
   // צילום ארוחה: לא כותב לגיליון, רק מחזיר הערכה
   if (body.action === 'photo') return json(analyzePhoto(body));
+  // כניסה עם קוד במייל
+  if (body.action === 'login') return json(startLogin(body));
+  if (body.action === 'verify') return json(verifyLogin(body));
 
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
     const client = (body.client && body.client.name) || '';
     (body.events || []).forEach(function (ev) { handle(ev, client); });
+    if (body.client && body.client.email) touchUser(body.client.email);
     return json({ ok: true, n: (body.events || []).length });
   } catch (err) {
     return json({ ok: false, error: String(err) });
@@ -189,6 +194,94 @@ function testKey() {
   SpreadsheetApp.getActive().toast(res.getResponseCode() === 200 ? 'המפתח עובד ✓' : 'שגיאה ' + res.getResponseCode() + ', ראה יומן ביצוע');
 }
 
+/* ================================================================
+   כניסה: המתאמן כותב שם ומייל, מקבל קוד בן 6 ספרות במייל (נשלח מהג'ימייל
+   של המאמן), ואחרי האישור הטלפון זוכר אותו. כל מתאמן מופיע בלשונית "מתאמנים".
+   אפשר לשנות שם בלשונית, והשם החדש יופיע בכניסה הבאה.
+   ================================================================ */
+function normEmail(e) { return String(e || '').trim().toLowerCase(); }
+
+function startLogin(body) {
+  const email = normEmail(body.email);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { ok: false, error: 'bad_email' };
+  const cache = CacheService.getScriptCache();
+  if (cache.get('wait:' + email)) return { ok: false, error: 'wait' };
+  const props = PropertiesService.getScriptProperties();
+  const day = 'mails:' + Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+  const sent = parseInt(props.getProperty(day) || '0', 10);
+  if (sent >= 60) return { ok: false, error: 'limit' };
+  props.setProperty(day, String(sent + 1));
+
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  cache.put('code:' + email, JSON.stringify({ code: code, tries: 0 }), 600);
+  cache.put('wait:' + email, '1', 40);
+  try {
+    MailApp.sendEmail({
+      to: email,
+      name: 'ADAM AGAM',
+      subject: 'קוד הכניסה שלך: ' + code,
+      body: 'הקוד שלך לאפליקציה: ' + code + '\nהקוד בתוקף ל-10 דקות.\n\nADAM AGAM · כל אדם יכול',
+      htmlBody: '<div dir="rtl" style="font-family:Arial,sans-serif;font-size:16px">' +
+        '<p>הקוד שלך לאפליקציה:</p>' +
+        '<p style="font-size:32px;font-weight:bold;letter-spacing:6px;color:#2f7bff">' + code + '</p>' +
+        '<p style="color:#666">הקוד בתוקף ל-10 דקות. לא ביקשת? אפשר להתעלם מהמייל.</p>' +
+        '<p><b>ADAM AGAM</b> · כל אדם יכול</p></div>'
+    });
+  } catch (err) {
+    console.error('mail failed: ' + err);
+    return { ok: false, error: 'mail_failed' };
+  }
+  return { ok: true };
+}
+
+function verifyLogin(body) {
+  const email = normEmail(body.email);
+  const cache = CacheService.getScriptCache();
+  const raw = cache.get('code:' + email);
+  if (!raw) return { ok: false, error: 'expired' };
+  const entry = JSON.parse(raw);
+  if (entry.tries >= 5) return { ok: false, error: 'too_many' };
+  if (String(body.code || '').replace(/\D/g, '') !== entry.code) {
+    entry.tries++;
+    cache.put('code:' + email, JSON.stringify(entry), 600);
+    return { ok: false, error: 'bad_code' };
+  }
+  cache.remove('code:' + email);
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = tab('users');
+    const found = findRows(sh, email);
+    let name = String(body.name || '').trim().slice(0, 40);
+    if (found.length) {
+      const row = sh.getRange(found[0], 1, 1, 4).getValues()[0];
+      if (row[1]) name = String(row[1]);       // השם שבגיליון קובע
+      sh.getRange(found[0], 2, 1, 3).setValues([[name, row[2] || new Date(), new Date()]]);
+    } else {
+      sh.appendRow([email, name, new Date(), new Date()]);
+    }
+    return { ok: true, name: name };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// עדכון "פעילות אחרונה" כשמגיעים נתונים מהמתאמן
+function touchUser(email) {
+  const sh = tab('users');
+  const found = findRows(sh, normEmail(email));
+  if (found.length) sh.getRange(found[0], 4).setValue(new Date());
+}
+
+// מריצים פעם אחת מהעורך כדי לאשר שליחת מיילים
+function authorizeEmail() {
+  const left = MailApp.getRemainingDailyQuota();
+  console.log('מיילים שנשארו היום: ' + left);
+  tab('users');
+  SpreadsheetApp.getActive().toast('שליחת מיילים מאושרת ✓ (נשארו ' + left + ' היום)');
+}
+
 function setText(x, s) {
   const r = (s.r == null ? '–' : s.r) + (x.unit === 'seconds' ? ' שנ׳' : '');
   if (x.weighted === false) return r;
@@ -204,7 +297,7 @@ function tab(key) {
     sh.setRightToLeft(true);
     sh.getRange(1, 1, 1, t.headers.length).setValues([t.headers]).setFontWeight('bold');
     sh.setFrozenRows(1);
-    sh.hideColumns(1);
+    if (!t.showId) sh.hideColumns(1);
   }
   return sh;
 }

@@ -388,3 +388,12 @@ select.input { appearance: none; -webkit-appearance: none; }
 .est-miss { color: #ffc66b; font-weight: 700; margin: 6px 0 4px; }
 .input.auto { color: var(--blue-bright); }
 #meal-form .field input { font-size: 20px; font-weight: 700; text-align: center; }
+
+/* כניסה */
+body.login-on main, body.login-on .tabbar { display: none; }
+#login { padding: 24px 16px calc(24px + var(--safe-bottom)); max-width: 480px; margin: 0 auto; }
+.login-card { display: flex; flex-direction: column; gap: 12px; }
+.login-card h2 { margin: 0; }
+.login-card p { margin: 0; }
+.code-input { font-size: 28px; letter-spacing: 10px; text-align: center; }
+.account-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }

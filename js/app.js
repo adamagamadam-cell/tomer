@@ -58,7 +58,7 @@
       // מוחקים מהתור רק אחרי שהגיליון אישר שקיבל.
       const res = await fetch(url, {
         method: 'POST',
-        body: JSON.stringify({ v: 1, client: { id: cfg.id, name: cfg.client.name }, events: batch })
+        body: JSON.stringify({ v: 1, client: { id: cfg.id, name: cfg.client.name, email: cfg.client.email || '' }, events: batch })
       });
       const ans = await res.json();
       if (!ans || ans.ok !== true) throw new Error((ans && ans.error) || 'not ok');
@@ -205,7 +205,7 @@
         <div class="client-head">
           <div>
             <div class="client-name">היי ${esc(cfg.client.name)} 👋</div>
-            <div class="muted">${esc(cfg.client.goal)}</div>
+            ${cfg.client.goal ? `<div class="muted">${esc(cfg.client.goal)}</div>` : ''}
           </div>
           <div class="week-badge">שבוע ${week} · ${sets} סטים</div>
         </div>
@@ -458,6 +458,7 @@
       }
       return;
     }
+    if (t.closest('#logout')) return logout();
     if (t.closest('#export')) return exportData();
     if (t.closest('#import')) return $('#import-file').click();
     if (t.closest('#back-home')) { logView = 'home'; renderLog(); window.scrollTo(0, 0); return; }
@@ -584,6 +585,8 @@
 
       <div class="section-title"><h2>גיבוי</h2></div>
       <div class="card">
+        <div class="account-row"><span class="small-text">👤 ${esc(cfg.client.name)}${cfg.client.email ? ` · <span class="muted">${esc(cfg.client.email)}</span>` : ''}</span>
+          ${cfg.client.email ? '<button type="button" class="btn ghost small" id="logout">התנתקות</button>' : ''}</div>
         ${syncUrl() ? `<p class="small-text" style="margin-top:0" id="sync-status"></p>
         <p class="muted small-text">הארוחות והאימונים נשלחים אוטומטית גם למאמן. הגיבוי שומר עותק אצלך.</p>` : `
         <p class="muted small-text" style="margin-top:0">הנתונים שמורים רק בטלפון. אייפון יכול למחוק אותם אם האפליקציה לא נפתחה הרבה זמן, אז כדאי לגבות פעם בשבועיים (לשמור בקבצים או לשלוח לעצמך).</p>`}
@@ -1412,6 +1415,112 @@
 
   function renderAll() { renderPlan(); renderLog(); renderFood(); }
 
+  /* ---------------- משתמש ----------------
+     בפתיחה הראשונה כל מתאמן חדש כותב שם ומייל ומקבל קוד במייל. אחרי האישור
+     הטלפון זוכר אותו לתמיד, וכל הנתונים שלו נשמרים תחת המזהה שלו. */
+  const PROFILE_KEY = 'aa:profile';
+  const getProfile = () => { try { return JSON.parse(localStorage.getItem(PROFILE_KEY)); } catch { return null; } };
+  const setProfile = (p) => localStorage.setItem(PROFILE_KEY, JSON.stringify(p));
+  const emailId = (e) => {
+    let h = 5381;
+    for (const ch of e) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
+    return 'u' + h.toString(36);
+  };
+  // מתאמן שכבר השתמש באפליקציה לפני שהיו משתמשים (תומר) ממשיך בלי להתחבר
+  function legacyProfile() {
+    const prefix = `aa:${cfg.id}:`;
+    for (let i = 0; i < localStorage.length; i++) {
+      if ((localStorage.key(i) || '').startsWith(prefix)) return { id: cfg.id, name: cfg.client.name, email: '', legacy: true };
+    }
+    return null;
+  }
+
+  const LOGIN_ERRORS = {
+    bad_email: 'כתובת המייל לא תקינה.',
+    wait: 'רגע, קוד נשלח ממש עכשיו. בדקו את המייל (גם בספאם).',
+    limit: 'נשלחו יותר מדי קודים היום. נסו מחר או פנו למאמן.',
+    mail_failed: 'לא הצלחתי לשלוח מייל. נסו שוב או פנו למאמן.',
+    expired: 'הקוד פג. בקשו קוד חדש.',
+    too_many: 'יותר מדי ניסיונות. בקשו קוד חדש.',
+    bad_code: 'הקוד לא נכון. נסו שוב.'
+  };
+
+  function showLogin(done) {
+    document.body.classList.add('login-on');
+    const el = document.createElement('div');
+    el.id = 'login';
+    document.body.appendChild(el);
+    let step = 'details', name = '', email = '', busy = false;
+    const call = async (body) => {
+      if (navigator.onLine === false) throw new Error('offline');
+      const res = await fetch(syncUrl(), { method: 'POST', body: JSON.stringify(body) });
+      const ans = await res.json();
+      if (!ans || !ans.ok) throw new Error((ans && ans.error) || 'server');
+      return ans;
+    };
+    const errText = (e) => LOGIN_ERRORS[e.message] || (e.message === 'offline' ? 'צריך אינטרנט בפעם הראשונה.' : 'משהו השתבש. בדקו את החיבור ונסו שוב.');
+    const finish = (p) => { setProfile(p); el.remove(); document.body.classList.remove('login-on'); done(p); };
+
+    function render(msg = '') {
+      el.innerHTML = step === 'details' ? `
+        <form class="card login-card" id="login-form" autocomplete="on">
+          <h2>ברוכים הבאים 👋</h2>
+          <p class="muted">פעם אחת בלבד: איך קוראים לך${syncUrl() ? ', ולאיזה מייל לשלוח קוד כניסה' : ''}?</p>
+          <input class="input" name="name" placeholder="שם" autocomplete="name" value="${esc(name)}" required>
+          ${syncUrl() ? `<input class="input" name="email" type="email" inputmode="email" autocomplete="email" dir="ltr" placeholder="name@gmail.com" value="${esc(email)}" required>` : ''}
+          ${msg ? `<div class="est-miss">${esc(msg)}</div>` : ''}
+          <button type="submit" class="btn block" ${busy ? 'disabled' : ''}>${busy ? 'שולח…' : syncUrl() ? 'שלחו לי קוד' : 'המשך'}</button>
+        </form>` : `
+        <form class="card login-card" id="code-form" autocomplete="on">
+          <h2>בדקו את המייל 📩</h2>
+          <p class="muted">שלחנו קוד בן 6 ספרות אל <b dir="ltr">${esc(email)}</b>. לא הגיע? בדקו גם בספאם.</p>
+          <input class="input code-input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" dir="ltr" required>
+          ${msg ? `<div class="est-miss">${esc(msg)}</div>` : ''}
+          <button type="submit" class="btn block" ${busy ? 'disabled' : ''}>${busy ? 'בודק…' : 'כניסה'}</button>
+          <div class="btn-row"><button type="button" class="btn ghost small" id="resend">שליחה מחדש</button>
+          <button type="button" class="btn ghost small" id="change-email">שינוי מייל</button></div>
+        </form>`;
+      const first = el.querySelector('input'); if (first && !first.value) first.focus();
+    }
+
+    el.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (busy) return;
+      const f = e.target;
+      if (f.id === 'login-form') {
+        name = f.name.value.trim();
+        if (!name) return;
+        if (!syncUrl()) return finish({ id: emailId(name), name, email: '' });
+        email = f.email.value.trim().toLowerCase();
+        busy = true; render();
+        try { await call({ action: 'login', name, email }); busy = false; step = 'code'; render(); }
+        catch (err) { busy = false; if (err.message === 'wait') { step = 'code'; render(errText(err)); } else render(errText(err)); }
+      } else {
+        const code = f.code.value.replace(/\D/g, '');
+        busy = true; render();
+        try {
+          const ans = await call({ action: 'verify', email, code, name });
+          finish({ id: emailId(email), name: ans.name || name, email });
+        } catch (err) { busy = false; render(errText(err)); }
+      }
+    });
+    el.addEventListener('click', async (e) => {
+      if (e.target.id === 'change-email') { step = 'details'; render(); }
+      if (e.target.id === 'resend') {
+        try { await call({ action: 'login', name, email }); render('נשלח קוד חדש.'); }
+        catch (err) { render(errText(err)); }
+      }
+    });
+    render();
+  }
+
+  function logout() {
+    if (!confirm('להתנתק? הנתונים שלך נשארים שמורים בטלפון ויחזרו כשתתחבר שוב עם אותו מייל.')) return;
+    localStorage.removeItem(PROFILE_KEY);
+    try { sessionStorage.removeItem('aa-tab'); } catch { /* */ }
+    location.reload();
+  }
+
   async function init() {
     try {
       const res = await fetch('data/client.json', { cache: 'no-cache' });
@@ -1421,6 +1530,17 @@
       $('#screen-plan').innerHTML = '<div class="card center">לא הצלחתי לטעון את התוכנית. נסה לפתוח שוב עם אינטרנט.</div>';
       return;
     }
+    const profile = getProfile() || legacyProfile();
+    if (!profile) { showLogin(start); return; }
+    if (!getProfile()) setProfile(profile);
+    start(profile);
+  }
+
+  function start(profile) {
+    cfg.id = profile.id;
+    cfg.client.name = profile.name;
+    cfg.client.email = profile.email || '';
+    if (!profile.legacy) cfg.client.goal = cfg.client.newUserGoal || '';
     if (navigator.storage && navigator.storage.persist) {
       navigator.storage.persist().catch(() => {});
     }
