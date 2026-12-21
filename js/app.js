@@ -54,18 +54,23 @@
     flushing = true;
     const batch = out.slice(0, 40);
     try {
-      // text/plain + no-cors: בקשה פשוטה ש-Apps Script מקבל בלי בעיות CORS
-      await fetch(url, {
-        method: 'POST', mode: 'no-cors',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      // בקשה "פשוטה" (text/plain, בלי כותרות נוספות): Apps Script מחזיר תשובה שאפשר לקרוא.
+      // מוחקים מהתור רק אחרי שהגיליון אישר שקיבל.
+      const res = await fetch(url, {
+        method: 'POST',
         body: JSON.stringify({ v: 1, client: { id: cfg.id, name: cfg.client.name }, events: batch })
       });
+      const ans = await res.json();
+      if (!ans || ans.ok !== true) throw new Error((ans && ans.error) || 'not ok');
       const rest = load('outbox', []).filter((x) => !batch.some((b) => b.kind === x.kind && b.id === x.id && JSON.stringify(b) === JSON.stringify(x)));
       save('outbox', rest);
-      const st = getSettings(); st.lastSync = new Date().toISOString(); save('settings', st);
+      const st = getSettings(); st.lastSync = new Date().toISOString(); delete st.syncError; save('settings', st);
       flushing = false;
       if (rest.length) return flushSync();
-    } catch { /* אין רשת. ננסה שוב אחר כך */ }
+    } catch (err) {
+      // אין רשת, או שהגיליון לא אישר. נשאר בתור וננסה שוב
+      const st = getSettings(); st.syncError = String(err && err.message || err).slice(0, 120); save('settings', st);
+    }
     flushing = false;
     updateSyncStatus();
   }
@@ -84,8 +89,9 @@
     if (!el) return;
     const n = load('outbox', []).length;
     const last = getSettings().lastSync;
+    const errMsg = getSettings().syncError;
     el.textContent = n
-      ? `☁️ ממתין לשליחה למאמן: ${n} (יישלח כשיהיה אינטרנט)`
+      ? `☁️ ממתין לשליחה למאמן: ${n} (יישלח כשיהיה אינטרנט)${errMsg && navigator.onLine !== false ? ` · שגיאה: ${errMsg}` : ''}`
       : `☁️ הכל נשלח למאמן${last ? ` · ${new Date(last).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}`;
   }
 
