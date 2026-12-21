@@ -157,6 +157,15 @@
      מסך 1: תוכנית האימון
      ================================================================ */
   function renderPlan() {
+    if (cfg.noPlan) {
+      $('#screen-plan').innerHTML = `
+        <div class="card accent">
+          <div class="client-name">היי ${esc(cfg.client.name)} 👋</div>
+          <p>התוכנית האישית שלך בהכנה 💪</p>
+          <p class="muted small-text" style="margin-bottom:0">המאמן יעלה אותה לכאן, והיא תופיע אוטומטית כשתפתח את האפליקציה. בינתיים אפשר לרשום מה אכלת בלשונית התזונה.</p>
+        </div>`;
+      return;
+    }
     const week = getWeek();
     const sets = setsForWeek(week);
     if (!planWorkoutId) planWorkoutId = cfg.workouts[0].id;
@@ -540,7 +549,35 @@
   }
 
   /* ----- מסך הבית של היומן ----- */
+  function backupCard() {
+    return `
+      <div class="section-title"><h2>גיבוי</h2></div>
+      <div class="card">
+        <div class="account-row"><span class="small-text">👤 ${esc(cfg.client.name)}${cfg.client.email ? ` · <span class="muted">${esc(cfg.client.email)}</span>` : ''}</span>
+          ${cfg.client.email ? '<button type="button" class="btn ghost small" id="logout">התנתקות</button>' : ''}</div>
+        ${syncUrl() ? `<p class="small-text" style="margin-top:0" id="sync-status"></p>
+        <p class="muted small-text">הארוחות והאימונים נשלחים אוטומטית גם למאמן. הגיבוי שומר עותק אצלך.</p>` : `
+        <p class="muted small-text" style="margin-top:0">הנתונים שמורים רק בטלפון. אייפון יכול למחוק אותם אם האפליקציה לא נפתחה הרבה זמן, אז כדאי לגבות פעם בשבועיים (לשמור בקבצים או לשלוח לעצמך).</p>`}
+        <div class="btn-row">
+          <button type="button" class="btn ghost" id="export">⬇️ גיבוי לקובץ</button>
+          <button type="button" class="btn ghost" id="import">⬆️ שחזור מקובץ</button>
+        </div>
+        <input type="file" id="import-file" accept="application/json,.json" class="hidden">
+      </div>
+`;
+  }
+
   function renderLogHome(el) {
+    if (cfg.noPlan) {
+      el.innerHTML = `
+        <div class="card accent center">
+          <div class="client-name">יומן אימונים</div>
+          <p class="muted">היומן ייפתח כשהתוכנית האישית שלך תהיה מוכנה.</p>
+        </div>
+        ${backupCard()}`;
+      updateSyncStatus();
+      return;
+    }
     const sessions = getSessions();
     const week = getWeek();
     const next = nextWorkoutId();
@@ -583,19 +620,7 @@
       <div class="section-title"><h2>היסטוריה</h2></div>
       ${sessions.length ? sessions.slice().reverse().map(historyItem).join('') : '<div class="card muted center">כאן יופיעו האימונים שלך</div>'}
 
-      <div class="section-title"><h2>גיבוי</h2></div>
-      <div class="card">
-        <div class="account-row"><span class="small-text">👤 ${esc(cfg.client.name)}${cfg.client.email ? ` · <span class="muted">${esc(cfg.client.email)}</span>` : ''}</span>
-          ${cfg.client.email ? '<button type="button" class="btn ghost small" id="logout">התנתקות</button>' : ''}</div>
-        ${syncUrl() ? `<p class="small-text" style="margin-top:0" id="sync-status"></p>
-        <p class="muted small-text">הארוחות והאימונים נשלחים אוטומטית גם למאמן. הגיבוי שומר עותק אצלך.</p>` : `
-        <p class="muted small-text" style="margin-top:0">הנתונים שמורים רק בטלפון. אייפון יכול למחוק אותם אם האפליקציה לא נפתחה הרבה זמן, אז כדאי לגבות פעם בשבועיים (לשמור בקבצים או לשלוח לעצמך).</p>`}
-        <div class="btn-row">
-          <button type="button" class="btn ghost" id="export">⬇️ גיבוי לקובץ</button>
-          <button type="button" class="btn ghost" id="import">⬆️ שחזור מקובץ</button>
-        </div>
-        <input type="file" id="import-file" accept="application/json,.json" class="hidden">
-      </div>
+      ${backupCard()}
     `;
     updateSyncStatus();
   }
@@ -795,8 +820,10 @@
           <div class="client-name">היום</div>
           <div class="muted small-text">${esc(fmtDate(new Date()))}</div>
         </div>
-        ${meter('קלוריות', kcal, goal.calories, 'קק״ל', '')}
-        ${meter('חלבון', prot, goal.protein, 'גרם', 'protein')}
+        ${goal ? `${meter('קלוריות', kcal, goal.calories, 'קק״ל', '')}
+        ${meter('חלבון', prot, goal.protein, 'גרם', 'protein')}` : `
+        <div class="day-row"><b>קלוריות</b><span>${fmtNum(Math.round(kcal))} <span class="muted small-text">קק״ל</span></span><span></span></div>
+        <div class="day-row"><b>חלבון</b><span>${fmtNum(Math.round(prot))} <span class="muted small-text">ג׳</span></span><span></span></div>`}
       </div>
 
       ${saved.length ? `
@@ -844,7 +871,7 @@
           return `<div class="day-row">
             <b>${esc(fmtDate(parseDay(k)))}</b>
             <span>${fmtNum(Math.round(c))} <span class="muted small-text">קק״ל</span></span>
-            <span class="${p >= goal.protein ? 'ok' : ''}">${fmtNum(Math.round(p))} <span class="muted small-text">ג׳</span></span>
+            <span class="${goal && p >= goal.protein ? 'ok' : ''}">${fmtNum(Math.round(p))} <span class="muted small-text">ג׳</span></span>
           </div>`;
         }).join('') : '<div class="muted center">כאן יופיעו הימים הקודמים</div>'}
       </div>
@@ -1536,11 +1563,30 @@
     start(profile);
   }
 
-  function start(profile) {
+  // החלקים בקובץ שהם התוכנית האישית (לא הגדרות כלליות)
+  const PLAN_FIELDS = ['schedule', 'setsByWeek', 'nutrition', 'rules', 'warmup', 'cooldown', 'workouts'];
+
+  /* תוכנית למתאמן חדש: הקובץ data/plans/<מזהה>.json. אם אין קובץ, אין תוכנית
+     ואין יעדים, רק יומן תזונה. התוכנית האחרונה נשמרת בטלפון לשימוש בלי אינטרנט. */
+  async function loadPlan() {
+    try {
+      const r = await fetch(`data/plans/${cfg.id}.json`, { cache: 'no-cache' });
+      if (r.ok) { const p = await r.json(); save('plan', p); return p; }
+      if (r.status === 404) { localStorage.removeItem(key('plan')); return null; }
+    } catch { /* אין רשת */ }
+    return load('plan', null);
+  }
+
+  async function start(profile) {
     cfg.id = profile.id;
     cfg.client.name = profile.name;
     cfg.client.email = profile.email || '';
-    if (!profile.legacy) cfg.client.goal = cfg.client.newUserGoal || '';
+    if (!profile.legacy) {
+      const plan = await loadPlan();
+      PLAN_FIELDS.forEach((f) => { cfg[f] = plan ? plan[f] : undefined; });
+      cfg.client.goal = (plan && plan.goal) || '';
+      cfg.noPlan = !(plan && plan.workouts && plan.workouts.length);
+    }
     if (navigator.storage && navigator.storage.persist) {
       navigator.storage.persist().catch(() => {});
     }
