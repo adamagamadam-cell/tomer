@@ -29,6 +29,66 @@
   const getMeals = () => load('meals', {});
   const getSavedMeals = () => load('savedMeals', []);
 
+  /* ---------------- סנכרון לגוגל שיטס של המאמן ----------------
+     כל ארוחה ואימון נכנסים לתור, ונשלחים כשיש אינטרנט. אם אין קליטה,
+     התור נשמר בטלפון ונשלח בהמשך. השרת מעדכן לפי מזהה, כך ששליחה כפולה לא יוצרת כפילות. */
+  const syncUrl = () => (cfg && cfg.sync && cfg.sync.url) || '';
+  function queue(ev) {
+    if (!syncUrl()) return;
+    const out = load('outbox', []).filter((x) => !(x.kind === ev.kind && x.id === ev.id));
+    out.push(ev);
+    save('outbox', out);
+    flushSync();
+  }
+  const mealEvent = (m, date) => ({ kind: 'meal', op: 'put', id: m.id, date, time: m.time, name: m.name, kcal: m.kcal, protein: m.protein });
+  const workoutEvent = (s) => ({
+    kind: 'workout', op: 'put', id: s.id, date: s.date, workoutName: s.workoutName, week: s.week, knee: s.knee, notes: s.notes,
+    exercises: s.exercises.map((e) => ({ name: e.name, unit: e.unit, weighted: e.weighted, sets: e.sets }))
+  });
+  let flushing = false;
+  async function flushSync() {
+    const url = syncUrl();
+    if (!url || flushing || navigator.onLine === false) return;
+    const out = load('outbox', []);
+    if (!out.length) return;
+    flushing = true;
+    const batch = out.slice(0, 40);
+    try {
+      // text/plain + no-cors: בקשה פשוטה ש-Apps Script מקבל בלי בעיות CORS
+      await fetch(url, {
+        method: 'POST', mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ v: 1, client: { id: cfg.id, name: cfg.client.name }, events: batch })
+      });
+      const rest = load('outbox', []).filter((x) => !batch.some((b) => b.kind === x.kind && b.id === x.id && JSON.stringify(b) === JSON.stringify(x)));
+      save('outbox', rest);
+      const st = getSettings(); st.lastSync = new Date().toISOString(); save('settings', st);
+      flushing = false;
+      if (rest.length) return flushSync();
+    } catch { /* אין רשת. ננסה שוב אחר כך */ }
+    flushing = false;
+    updateSyncStatus();
+  }
+  // פעם ראשונה (או אחרי שחזור): שולחים את כל מה שכבר קיים
+  function backfillSync() {
+    const url = syncUrl();
+    const st = getSettings();
+    if (!url || st.syncedAll === url) return;
+    getSessions().forEach((s) => queue(workoutEvent(s)));
+    const meals = getMeals();
+    Object.keys(meals).forEach((k) => meals[k].forEach((m) => queue(mealEvent(m, k))));
+    const st2 = getSettings(); st2.syncedAll = url; save('settings', st2);
+  }
+  function updateSyncStatus() {
+    const el = document.getElementById('sync-status');
+    if (!el) return;
+    const n = load('outbox', []).length;
+    const last = getSettings().lastSync;
+    el.textContent = n
+      ? `☁️ ממתין לשליחה למאמן: ${n} (יישלח כשיהיה אינטרנט)`
+      : `☁️ הכל נשלח למאמן${last ? ` · ${new Date(last).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}`;
+  }
+
   /* ---------------- עזרים ---------------- */
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -351,6 +411,7 @@
     const all = getSessions();
     all.push(session);
     save('sessions', all);
+    queue(workoutEvent(session));
     localStorage.removeItem(key('draft'));
     Timer.stop();
     lastDoneId = session.id;
@@ -386,6 +447,7 @@
     if (del) {
       if (confirm('למחוק את האימון הזה מההיסטוריה?')) {
         save('sessions', getSessions().filter((s) => s.id !== del.dataset.delSession));
+        queue({ kind: 'workout', op: 'delete', id: del.dataset.delSession });
         renderLog();
       }
       return;
@@ -516,7 +578,9 @@
 
       <div class="section-title"><h2>גיבוי</h2></div>
       <div class="card">
-        <p class="muted small-text" style="margin-top:0">הנתונים שמורים רק בטלפון. אייפון יכול למחוק אותם אם האפליקציה לא נפתחה הרבה זמן, אז כדאי לגבות פעם בשבועיים (לשמור בקבצים או לשלוח לעצמך).</p>
+        ${syncUrl() ? `<p class="small-text" style="margin-top:0" id="sync-status"></p>
+        <p class="muted small-text">הארוחות והאימונים נשלחים אוטומטית גם למאמן. הגיבוי שומר עותק אצלך.</p>` : `
+        <p class="muted small-text" style="margin-top:0">הנתונים שמורים רק בטלפון. אייפון יכול למחוק אותם אם האפליקציה לא נפתחה הרבה זמן, אז כדאי לגבות פעם בשבועיים (לשמור בקבצים או לשלוח לעצמך).</p>`}
         <div class="btn-row">
           <button type="button" class="btn ghost" id="export">⬇️ גיבוי לקובץ</button>
           <button type="button" class="btn ghost" id="import">⬆️ שחזור מקובץ</button>
@@ -524,6 +588,7 @@
         <input type="file" id="import-file" accept="application/json,.json" class="hidden">
       </div>
     `;
+    updateSyncStatus();
   }
 
   function sessionDetails(s) {
@@ -679,6 +744,7 @@
         save('settings', d.settings || {});
         if (d.draft) save('draft', d.draft); else localStorage.removeItem(key('draft'));
         toast('הנתונים שוחזרו ✓');
+        { const st = getSettings(); delete st.syncedAll; save('settings', st); backfillSync(); }
         renderAll();
       } catch {
         toast('הקובץ לא תקין');
@@ -779,11 +845,13 @@
   function addMeal(m) {
     const meals = getMeals();
     const k = dayKey();
-    (meals[k] = meals[k] || []).push({
+    const meal = {
       id: uid(), name: m.name || 'ארוחה', kcal: Math.round(m.kcal || 0), protein: Math.round((m.protein || 0) * 10) / 10,
       time: new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })
-    });
+    };
+    (meals[k] = meals[k] || []).push(meal);
     save('meals', meals);
+    queue(mealEvent(meal, k));
   }
 
   const elFood = $('#screen-food');
@@ -854,6 +922,7 @@
       const k = dayKey();
       meals[k] = (meals[k] || []).filter((x) => x.id !== d.dataset.delMeal);
       save('meals', meals);
+      queue({ kind: 'meal', op: 'delete', id: d.dataset.delMeal });
       renderFood();
     }
   });
@@ -1280,6 +1349,11 @@
       navigator.storage.persist().catch(() => {});
     }
     renderAll();
+    backfillSync();
+    flushSync();
+    window.addEventListener('online', flushSync);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) flushSync(); });
+    setInterval(() => { if (load('outbox', []).length) flushSync(); }, 60000);
     let tab = 'plan';
     try { tab = sessionStorage.getItem('aa-tab') || 'plan'; } catch { /* */ }
     if (getDraft()) tab = 'log'; // אימון באמצע? חוזרים אליו
