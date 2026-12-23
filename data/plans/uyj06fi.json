@@ -1,7 +1,7 @@
 {
   "goal": "לבנות שריר, דגש על גב וכתפיים",
   "schedule": [
-    "חמישי: גב וכתפיים א' · שישי: רגליים",
+    "חמישי: גב וכתפיים א' · שישי: רגליים ובטן",
     "ראשון: חזה וידיים · שלישי: גב וכתפיים ב'",
     "שבוע של 3 אימונים? ממשיכים מהאימון שבו עצרת",
     "שבוע 6: אותם תרגילים, חצי מהסטים"
@@ -182,7 +182,7 @@
     },
     {
       "id": "B",
-      "name": "רגליים",
+      "name": "רגליים ובטן",
       "exercises": [
         {
           "id": "squat-bar",
@@ -303,6 +303,36 @@
           "cues": "עובד על: מקרבים. טעות נפוצה: לפתוח רחב מדי כבר באימון הראשון.",
           "video": "https://www.youtube.com/watch?v=E0VGANa91HM",
           "weighted": true
+        },
+        {
+          "id": "crunch-cable",
+          "name": "כפיפת בטן בכבל",
+          "nameEn": "Cable crunch",
+          "reps": "10–15",
+          "repsMax": 15,
+          "unit": "reps",
+          "fixedSets": 3,
+          "rest": "60 שניות",
+          "restSeconds": 60,
+          "execution": "כריעה מול פולי עליון, חבל לצד הראש. קרב את הצלעות לאגן ועגל את הגב. חזור לאט.",
+          "cues": "עובד על: בטן ישרה. טעות נפוצה: לשבת אחורה עם הירכיים במקום לכופף את הבטן.",
+          "video": "https://www.youtube.com/watch?v=0KEP6A1deBE",
+          "weighted": true
+        },
+        {
+          "id": "plank",
+          "name": "פלאנק",
+          "nameEn": "Plank",
+          "reps": "30–45 שניות",
+          "repsMax": 45,
+          "unit": "seconds",
+          "fixedSets": 2,
+          "rest": "45 שניות",
+          "restSeconds": 45,
+          "execution": "אמות על המזרן, מרפקים מתחת לכתפיים, גוף בקו ישר מהעקבים עד הראש.",
+          "cues": "עובד על: יציבות הבטן. טעות נפוצה: לתת לאגן לשקוע או לעלות.",
+          "video": "https://www.instagram.com/reel/DK2noa9tC67/?knvt=MWRheHN2ZDR0czQ2OQ==",
+          "weighted": false
         }
       ]
     },
