@@ -1,6 +1,6 @@
 // Service worker: האפליקציה עובדת גם בלי אינטרנט.
 // כשמעדכנים קבצים באתר, מעלים את המספר כאן כדי שהטלפון ימשוך גרסה חדשה.
-const CACHE = 'adam-agam-v13';
+const CACHE = 'adam-agam-v14';
 
 const ASSETS = [
   './',
@@ -12,6 +12,15 @@ const ASSETS = [
   './manifest.json',
   './data/client.json',
   './data/foods.json',
+  './img/club.webp',
+  './fonts/karantina-hebrew-700.woff2',
+  './fonts/karantina-latin-700.woff2',
+  './fonts/assistant-hebrew-400.woff2',
+  './fonts/assistant-latin-400.woff2',
+  './fonts/assistant-hebrew-700.woff2',
+  './fonts/assistant-latin-700.woff2',
+  './fonts/assistant-hebrew-800.woff2',
+  './fonts/assistant-latin-800.woff2',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',

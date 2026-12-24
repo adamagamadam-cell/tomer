@@ -1,17 +1,25 @@
+@font-face { font-family: 'Karantina'; font-weight: 700; font-display: swap; src: url(../fonts/karantina-hebrew-700.woff2) format('woff2'); unicode-range: U+0590-05FF,U+200C-2010,U+20AA; }
+@font-face { font-family: 'Karantina'; font-weight: 700; font-display: swap; src: url(../fonts/karantina-latin-700.woff2) format('woff2'); unicode-range: U+0000-00FF,U+2013-2014,U+2212; }
+@font-face { font-family: 'Assistant'; font-weight: 400; font-display: swap; src: url(../fonts/assistant-hebrew-400.woff2) format('woff2'); unicode-range: U+0590-05FF,U+200C-2010,U+20AA; }
+@font-face { font-family: 'Assistant'; font-weight: 400; font-display: swap; src: url(../fonts/assistant-latin-400.woff2) format('woff2'); unicode-range: U+0000-00FF,U+2013-2014,U+2212; }
+@font-face { font-family: 'Assistant'; font-weight: 700; font-display: swap; src: url(../fonts/assistant-hebrew-700.woff2) format('woff2'); unicode-range: U+0590-05FF,U+200C-2010,U+20AA; }
+@font-face { font-family: 'Assistant'; font-weight: 700; font-display: swap; src: url(../fonts/assistant-latin-700.woff2) format('woff2'); unicode-range: U+0000-00FF,U+2013-2014,U+2212; }
+@font-face { font-family: 'Assistant'; font-weight: 800; font-display: swap; src: url(../fonts/assistant-hebrew-800.woff2) format('woff2'); unicode-range: U+0590-05FF,U+200C-2010,U+20AA; }
+@font-face { font-family: 'Assistant'; font-weight: 800; font-display: swap; src: url(../fonts/assistant-latin-800.woff2) format('woff2'); unicode-range: U+0000-00FF,U+2013-2014,U+2212; }
 :root {
-  --bg: #000;
-  --surface: #0c0f15;
-  --surface-2: #141924;
-  --line: #222a38;
-  --text: #f2f5fa;
-  --muted: #8b95a8;
-  --blue: #2f7bff;
-  --blue-bright: #5c9dff;
-  --blue-soft: rgba(47, 123, 255, 0.14);
+  --bg: #141416;
+  --surface: #242427;
+  --surface-2: #303034;
+  --line: #434349;
+  --text: #ece6da;
+  --muted: #b1aaa0;
+  --blue: #2a7199;
+  --blue-bright: #7cc4e4;
+  --blue-soft: rgba(124, 196, 228, 0.12);
   --green: #2ecc71;
   --amber: #f5a623;
   --red: #ff4d4f;
-  --radius: 16px;
+  --radius: 6px;
   --tabbar-h: 68px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -127,7 +135,7 @@ h3 { font-size: 18px; margin: 0 0 6px; }
 .client-name { font-size: 24px; font-weight: 800; }
 .week-badge {
   background: var(--blue-soft); color: var(--blue-bright);
-  border: 1px solid rgba(47,123,255,.4);
+  border: 1px solid rgba(124,196,228,.4);
   padding: 6px 12px; border-radius: 999px; font-weight: 700; font-size: 14px; white-space: nowrap;
 }
 .schedule { margin: 10px 0 0; padding: 0 18px 0 0; color: var(--muted); font-size: 15px; }
@@ -150,7 +158,7 @@ h3 { font-size: 18px; margin: 0 0 6px; }
   background: var(--surface-2); border: 1px solid var(--line);
   padding: 5px 11px; border-radius: 999px; font-size: 15px; font-weight: 600;
 }
-.chip.blue { color: var(--blue-bright); border-color: rgba(47,123,255,.45); }
+.chip.blue { color: var(--blue-bright); border-color: rgba(124,196,228,.45); }
 .winning {
   border-right: 4px solid var(--blue);
   background: var(--blue-soft);
@@ -381,10 +389,10 @@ select.input { appearance: none; -webkit-appearance: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- הערכת אוכל מטקסט ---------- */
-.est { background: var(--blue-soft); border: 1px solid rgba(47,123,255,.4); border-radius: 12px; padding: 10px 12px; font-size: 15px; }
+.est { background: var(--blue-soft); border: 1px solid rgba(124,196,228,.4); border-radius: 12px; padding: 10px 12px; font-size: 15px; }
 .est-row { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; }
 .est-row > span:last-child { white-space: nowrap; font-weight: 700; color: var(--blue-bright); }
-.est-total { border-top: 1px solid rgba(47,123,255,.35); margin-top: 4px; padding-top: 8px; font-weight: 800; }
+.est-total { border-top: 1px solid rgba(124,196,228,.35); margin-top: 4px; padding-top: 8px; font-weight: 800; }
 .est-miss { color: #ffc66b; font-weight: 700; margin: 6px 0 4px; }
 .input.auto { color: var(--blue-bright); }
 #meal-form .field input { font-size: 20px; font-weight: 700; text-align: center; }
@@ -408,3 +416,84 @@ body.login-on main, body.login-on .tabbar { display: none; }
 .scale input:checked + span { background: var(--blue); border-color: var(--blue); }
 .scale input:focus-visible + span { outline: 2px solid var(--blue-bright); outline-offset: 2px; }
 .scale p { display: flex; justify-content: space-between; margin: 4px 2px 0; }
+
+/* ================================================================
+   עיצוב "מועדון ישן": קיר לבנים, מנורה ומוט, כרטיס נייר וחותמת
+   ================================================================ */
+:root { --u: calc(min(100vw, 640px) / 390); --lift: 0px; }
+body[data-tab=log], body[data-tab=food], body[data-tab=progress] { --lift: calc(56 * var(--u)); }
+html { background: var(--bg); }
+body { background: none; font-family: Assistant, "Segoe UI", Arial, sans-serif; }
+/* הסצנה קבועה מאחור. 60 יחידות ספייר למעלה, בשביל המגרעת של הטלפון */
+.scene { position: fixed; z-index: -1; left: 50%; width: min(100vw, 640px); height: calc(1060 * var(--u)); transform: translateX(-50%);
+  top: calc(var(--safe-top) - 60 * var(--u) - var(--lift)); background: url(../img/club.webp) top/100% auto no-repeat; }
+@media (min-width: 641px) { .scene { -webkit-mask: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); mask: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); } }
+.brand { border: 0; padding: 0 0 calc(12 * var(--u)); height: calc(212 * var(--u) - var(--lift)); display: flex; flex-direction: column; justify-content: flex-end; align-items: center; text-shadow: 0 2px 10px rgba(0,0,0,.75); }
+.brand-name { font: 700 calc(66 * var(--u))/.8 Karantina, sans-serif; letter-spacing: .02em; color: var(--text); padding: 0; }
+.brand-slogan { font: 700 calc(29 * var(--u))/1 Karantina, sans-serif; color: var(--blue-bright); margin: calc(13 * var(--u)) 0 0; }
+body.training .brand { display: none; }
+main { padding-top: 0; }
+body.training main { padding-top: 14px; }
+
+h2, .section-title h2, .client-name { font: 700 40px/.95 Karantina, sans-serif; letter-spacing: .01em; }
+.section-title { margin-top: 32px; text-shadow: 0 2px 8px #000; }
+.section-title .muted { color: #d8d1c4; }
+.card { border: 0; box-shadow: 0 12px 26px -14px rgba(0,0,0,.85); }
+
+/* כרטיס הנייר */
+.card.accent { position: relative; overflow: hidden; padding: 20px; border-radius: 4px; color: var(--text);
+  --text: #1b1b1d; --muted: #58524a; --line: #cbc2b0; --surface-2: #dbd3c2; --blue-bright: #1f5a78; --blue-soft: rgba(42,113,153,.12);
+  background: linear-gradient(160deg, #f0eadc, #e3dbca); }
+.card.accent .client-name { font-size: 54px; }
+.stamp { position: absolute; left: 12px; top: 12px; width: 104px; color: #24607f; transform: rotate(-12deg); opacity: .88; pointer-events: none; }
+.stamp svg { display: block; width: 100%; height: auto; }
+.stamped .client-head { flex-direction: column; align-items: flex-start; gap: 2px; padding-left: 112px; }
+.stamped .week-badge { border: 0; background: none; padding: 0; color: #24607f; font: 700 27px/1 Karantina, sans-serif; }
+.week-badge { border-radius: 4px; }
+
+.btn, .btn.small, .btn.big, .field input, .input, textarea, .set-done, .stepper button, .chip, .quick-item .btn, .quick-del, .meal-row .x, .suggest, .alert, .est, .winning, .knee-scale button, .scale label span, .toast, .result label { border-radius: 4px; }
+.btn { font-weight: 800; }
+.btn.big { font: 700 31px/1 Karantina, sans-serif; letter-spacing: .01em; }
+.card.accent .btn.outline { border: 2px solid #1b1b1d; color: #1b1b1d; }
+.scan-actions .btn.ghost { background: #e9e2d3; color: #1b1b1d; border: 0; }
+
+.ex-num { flex: 0 0 auto; min-width: 26px; height: auto; background: none; color: var(--blue-bright); font: 700 56px/.8 Karantina, sans-serif; }
+.ex-title { font-size: 21px; }
+.chip { border: 0; }
+.chip.blue { background: var(--blue-bright); color: #12242e; font-weight: 800; }
+.seg { border: 0; border-radius: 4px; background: none; padding: 0; overflow-x: auto; scrollbar-width: none; }
+.seg::-webkit-scrollbar { display: none; }
+.seg button { flex: 1 0 auto; padding: 0 14px; border-radius: 4px; background: var(--surface); color: var(--text); }
+
+/* מספרים בגופן הרגיל: בקרנטינה 8 ו-0 דומים מדי */
+.meter-top b, .stepper b { font-weight: 800; font-size: 26px; line-height: 1; }
+.meter-bar { border-radius: 3px; height: 18px; border: 0; }
+.meter-fill { border-radius: 3px; }
+.card.accent .meter-fill { background: #2a7199; }
+.card.accent .meter-fill.protein { background: #1b1b1d; }
+.card.accent .meter-fill.over { background: #b9770e; }
+.set-row.done { background: linear-gradient(90deg, transparent, rgba(124,196,228,.13)); }
+.set-idx { color: var(--text); }
+.knee-value { font-weight: 800; font-size: 52px; line-height: 1; }
+
+.timer { border: 0; border-radius: 6px; background: linear-gradient(160deg, #f0eadc, #e3dbca); color: #1b1b1d; --text: #1b1b1d; --line: #cbc2b0; --surface-2: #d6cdbb; }
+.timer-label { color: #1f5a78; }
+.timer-digits { font-weight: 800; font-size: 52px; line-height: 1; letter-spacing: -.02em; }
+.timer.finished { background: #1f7a4a; color: #fff; }
+.timer.finished .timer-label { color: #fff; }
+
+.tabbar { background: rgba(20,20,22,.97); border-top: 0; box-shadow: 0 -10px 24px rgba(0,0,0,.4); }
+.tab-icon { font-size: 0; width: 26px; height: 26px; opacity: 1; background: currentColor; -webkit-mask: var(--i) center/contain no-repeat; mask: var(--i) center/contain no-repeat; }
+.tab.active .tab-icon { background: currentColor; }
+.tab[data-tab=plan] .tab-icon { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 4h8v3H8zM16 5h3v16H5V5h3M9 12h6M9 16h4'/%3E%3C/svg%3E"); }
+.tab[data-tab=log] .tab-icon { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12h2M20 12h2M8 12h8M4 8v8M7 5.500v13M17 5.500v13M20 8v8'/%3E%3C/svg%3E"); }
+.tab[data-tab=food] .tab-icon { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 3v7M4 3v5a3 3 0 0 0 6 0V3M7 11v10M17 21v-7M17 14c-3 0-3-11 0-11s3 11 0 11'/%3E%3C/svg%3E"); }
+.tab[data-tab=progress] .tab-icon { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 4v16h16M8 15l4-5 3 3 5-7'/%3E%3C/svg%3E"); }
+.sheet { border: 0; border-radius: 10px 10px 0 0; }
+#login { padding-top: 0; }
+.login-card h2 { font-size: 46px; }
+.disclaimer { text-shadow: 0 1px 4px #000; color: #d8d1c4; }
+.btn.green { background: #2b8257; color: #fff; }
+[data-start] span { display: block; line-height: 1; }
+[data-start] small { display: block; font: 700 14px/1.3 Assistant, sans-serif; margin-bottom: 3px; }
+@media (max-width: 350px) { .stamp { width: 84px; } .stamped .client-head { padding-left: 88px; } }

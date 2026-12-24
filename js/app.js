@@ -190,8 +190,8 @@
       $('#screen-plan').innerHTML = `
         ${loginCard()}
         <div class="card accent">
-          <div class="client-name">היי ${esc(cfg.client.name)} 👋</div>
-          <p>התוכנית האישית שלך בהכנה 💪</p>
+          <div class="client-name">היי ${esc(cfg.client.name)}</div>
+          <p>התוכנית האישית שלך בהכנה</p>
           <p class="muted small-text" style="margin-bottom:0">היא תופיע כאן לבד כשתהיה מוכנה. רוצה לדעת מתי? כתוב לי.</p>
           <div class="btn-row" style="margin-top:12px">
             ${coachVideo()}
@@ -246,7 +246,7 @@
         </details>` : ''}
         <div class="btn-row" style="margin-top:10px">
           ${ex.video ? `<a class="btn outline small" href="${esc(ex.video)}" target="_blank" rel="noopener">▶ סרטון הדגמה</a>` : ''}
-          ${ex.restSeconds > 0 ? `<button type="button" class="btn small" data-rest="${ex.restSeconds}" data-label="${esc(ex.name)}">⏱ מנוחה ${ex.restSeconds} שנ׳</button>` : ''}
+          ${ex.restSeconds > 0 ? `<button type="button" class="btn small" data-rest="${ex.restSeconds}" data-label="${esc(ex.name)}">מנוחה ${ex.restSeconds} שנ׳</button>` : ''}
         </div>
       </article>`;
 
@@ -256,10 +256,11 @@
       ${checkinDue() ? `<div class="card accent"><b>${getCheckins().length ? 'הגיע הזמן לצ׳ק-אין השבועי' : 'עוד אין לך מדידה ראשונה'}</b>
         <p class="muted small-text" style="margin:4px 0 10px">משקל, מותניים וכמה שאלות קצרות. 2 דקות.</p>
         <button type="button" class="btn block" data-go="progress">${getCheckins().length ? 'לצ׳ק-אין' : 'למדידה'}</button></div>` : ''}
-      <div class="card accent">
+      <div class="card accent stamped">
+        ${STAMP}
         <div class="client-head">
           <div>
-            <div class="client-name">היי ${esc(cfg.client.name)} 👋</div>
+            <div class="client-name">היי ${esc(cfg.client.name)}</div>
             ${cfg.client.goal ? `<div class="muted">${esc(cfg.client.goal)}</div>` : ''}
           </div>
           <div class="week-badge">שבוע ${week}${sameSets() ? ` · ${sets} סטים` : ''}</div>
@@ -288,6 +289,7 @@
   }
 
   /* ----- חלקים משותפים למסך הראשון ----- */
+  const STAMP = `<div class="stamp" aria-hidden="true"><svg viewBox="0 0 120 120"><defs><path id="stamp-c" d="M60 60m-43 0a43 43 0 1 1 86 0a43 43 0 1 1-86 0"/></defs><g fill="none" stroke="currentColor"><circle cx="60" cy="60" r="57" stroke-width="3"/><circle cx="60" cy="60" r="33" stroke-width="2"/></g><text font-family="Karantina" font-weight="700" font-size="20" letter-spacing="3.3" fill="currentColor" direction="ltr"><textPath href="#stamp-c">ADAM AGAM ★ ANYBODY CAN ★</textPath></text><g fill="currentColor"><rect x="37" y="58" width="46" height="4"/><rect x="40" y="47" width="6" height="26" rx="1.5"/><rect x="48" y="51" width="4" height="18" rx="1"/><rect x="74" y="47" width="6" height="26" rx="1.5"/><rect x="68" y="51" width="4" height="18" rx="1"/></g></svg></div>`;
   const coachVideo = () => (cfg.coach && cfg.coach.welcomeVideo
     ? `<a class="btn" href="${esc(cfg.coach.welcomeVideo)}" target="_blank" rel="noopener">▶ סרטון היכרות</a>` : '');
   const loginCard = () => (needLogin ? `<div class="card accent"><b>צריך להתחבר פעם אחת</b>
@@ -317,7 +319,11 @@
     const r = e.target.closest('[data-rest]');
     if (r) return Timer.start(+r.dataset.rest, r.dataset.label);
     const pw = e.target.closest('[data-plan-w]');
-    if (pw) { planWorkoutId = pw.dataset.planW; renderPlan(); }
+    if (pw) {
+      const x = pw.parentElement.scrollLeft;
+      planWorkoutId = pw.dataset.planW; renderPlan();
+      const seg = $('.seg'); seg.scrollLeft = x; $('.seg .active').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
   });
 
   /* ================================================================
@@ -382,6 +388,7 @@
   function renderLog() {
     const el = $('#screen-log');
     const draft = getDraft();
+    markTraining();
     if (draft) return renderActive(el, draft);
     if (logView === 'done' && lastDoneId) return renderDone(el);
     renderLogHome(el);
@@ -688,7 +695,7 @@ ${painBlock(d)}
 
     const startBtns = cfg.workouts.map((w) => `
       <button type="button" class="btn block big ${w.id === next ? '' : 'outline'}" data-start="${esc(w.id)}" style="margin-bottom:10px">
-        ▶ התחל ${esc(w.name)}${cfg.workouts.length > 1 && w.id === next ? ' (הבא בתור)' : ''}
+        <span>${cfg.workouts.length > 1 && w.id === next ? '<small>הבא בתור</small>' : ''}${esc(w.name)}</span>
       </button>`).join('');
 
     // רשימת תרגילים להתקדמות
@@ -769,15 +776,15 @@ ${painBlock(d)}
     const y = (v) => padT + (1 - (v - min) / (max - min)) * (H - padT - padB);
     const path = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.val).toFixed(1)}`).join(' ');
     const grid = [min, (min + max) / 2, max].map((v) =>
-      `<line x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" stroke="#222a38" stroke-width="1"/>
-       <text x="${padL - 6}" y="${y(v) + 4}" fill="#8b95a8" font-size="11" text-anchor="end">${Math.round(v * 10) / 10}</text>`).join('');
+      `<line x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/>
+       <text x="${padL - 6}" y="${y(v) + 4}" fill="var(--muted)" font-size="11" text-anchor="end">${Math.round(v * 10) / 10}</text>`).join('');
     const labelsIdx = points.length <= 6 ? points.map((_, i) => i) : [0, Math.floor((points.length - 1) / 2), points.length - 1];
     const xLabels = labelsIdx.map((i) =>
-      `<text x="${x(i)}" y="${H - 8}" fill="#8b95a8" font-size="11" text-anchor="middle">${fmtShort(points[i].date)}</text>`).join('');
-    const dots = points.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.val)}" r="4" fill="#5c9dff"/>`).join('');
+      `<text x="${x(i)}" y="${H - 8}" fill="var(--muted)" font-size="11" text-anchor="middle">${fmtShort(points[i].date)}</text>`).join('');
+    const dots = points.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.val)}" r="4" fill="var(--blue-bright)"/>`).join('');
     return `<svg class="chart" viewBox="0 0 ${W} ${H}" direction="ltr" role="img" aria-label="${esc(metric)}">
         ${grid}
-        <path d="${path}" fill="none" stroke="#2f7bff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+        <path d="${path}" fill="none" stroke="var(--blue-bright)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
         ${dots}${xLabels}
       </svg>`;
   }
@@ -947,8 +954,8 @@ ${painBlock(d)}
 
       <div class="section-title"><h2>הוספת ארוחה</h2></div>
       <div class="scan-actions">
-        <button type="button" class="btn big" id="open-scanner">▥ סריקת ברקוד</button>
-        ${syncUrl() && !(cfg.photo && cfg.photo.enabled === false) ? `<button type="button" class="btn big ghost" id="open-photo">📷 צילום ארוחה</button>
+        <button type="button" class="btn big" id="open-scanner">סריקת ברקוד</button>
+        ${syncUrl() && !(cfg.photo && cfg.photo.enabled === false) ? `<button type="button" class="btn big ghost" id="open-photo">צילום ארוחה</button>
         <input type="file" id="photo-input" accept="image/*" capture="environment" hidden>` : ''}
       </div>
       <form class="card" id="meal-form" autocomplete="off">
@@ -1544,6 +1551,8 @@ ${painBlock(d)}
   function showTab(name) {
     $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
     $$('.screen').forEach((s) => s.classList.toggle('active', s.id === `screen-${name}`));
+    document.body.dataset.tab = name;
+    markTraining();
     if (name === 'progress') renderProgress();
     if (name === 'plan') renderPlan();
     if (name === 'food') renderFood(); // היום יכול להתחלף כשהאפליקציה פתוחה
@@ -1553,6 +1562,8 @@ ${painBlock(d)}
   }
   $$('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 
+  // באימון פעיל מסתירים את הכותרת, כדי שיהיה יותר מקום לסטים
+  function markTraining() { document.body.classList.toggle('training', document.body.dataset.tab === 'log' && !!getDraft()); }
   function renderAll() { renderPlan(); renderLog(); renderFood(); renderProgress(); }
 
   /* ---------------- משתמש ----------------
@@ -1606,7 +1617,7 @@ ${painBlock(d)}
     function render(msg = '') {
       el.innerHTML = step === 'details' ? `
         <form class="card login-card" id="login-form" autocomplete="on">
-          <h2>ברוכים הבאים 👋</h2>
+          <h2>ברוכים הבאים</h2>
           ${again ? '' : `<p>כאן תמצא את תוכנית האימון שלך, יומן אימונים ומעקב תזונה. ${esc((cfg.coach && cfg.coach.name) || 'המאמן')} מלווה אותך ורואה את ההתקדמות.</p>
           ${ios ? '<div class="est-miss">באייפון: לפני שמתחברים, לחץ ב-Safari על כפתור השיתוף (ריבוע עם חץ למעלה), בחר "הוסף למסך הבית", ופתח את האפליקציה מהאייקון החדש.</div>' : ''}`}
           <p class="muted">פעם אחת בלבד: איך קוראים לך${syncUrl() ? ', ולאיזה מייל לשלוח קוד כניסה' : ''}?</p>
