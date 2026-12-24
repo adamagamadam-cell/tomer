@@ -12,7 +12,7 @@ const ASSETS = [
   './manifest.json',
   './data/client.json',
   './data/foods.json',
-  './img/club.webp',
+  './img/rack.webp',
   './fonts/karantina-hebrew-700.woff2',
   './fonts/karantina-latin-700.woff2',
   './fonts/assistant-hebrew-400.woff2',
