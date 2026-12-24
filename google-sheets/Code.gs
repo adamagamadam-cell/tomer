@@ -8,10 +8,15 @@
 const TZ = 'Asia/Jerusalem';
 const TABS = {
   meals:    { name: 'ארוחות',  headers: ['מזהה', 'מתאמן', 'תאריך', 'שעה', 'מה אכל', 'קלוריות', 'חלבון (ג)', 'עודכן'] },
-  workouts: { name: 'אימונים', headers: ['מזהה', 'מתאמן', 'תאריך', 'שעה', 'אימון', 'שבוע', 'כאב בברך', 'הערות', 'תרגילים', 'עודכן'] },
+  workouts: { name: 'אימונים', headers: ['מזהה', 'מתאמן', 'תאריך', 'שעה', 'אימון', 'שבוע', 'כאב', 'הערות', 'תרגילים', 'עודכן'] },
   sets:     { name: 'סטים',    headers: ['מזהה אימון', 'מתאמן', 'תאריך', 'תרגיל', 'סט', 'משקל (ק"ג)', 'חזרות / שניות'] },
-  users:    { name: 'מתאמנים', headers: ['מייל', 'שם', 'נרשם', 'פעילות אחרונה'], showId: true }
+  checkins: { name: 'צ׳ק-אין', headers: ['מזהה', 'מתאמן', 'תאריך', 'משקל (ק"ג)', 'מותניים (ס"מ)', 'אימונים בשבוע', 'אוכל (1-5)', 'שינה (1-5)', 'מה היה קשה', 'עודכן'] },
+  users:    { name: 'מתאמנים', headers: ['מייל', 'שם', 'נרשם', 'פעילות אחרונה', 'אישר תנאים'], showId: true },
+  plans:    { name: 'תוכניות', headers: ['מייל', 'עודכן', 'תוכנית (לא לערוך ידנית)'], showId: true },
+  backup:   { name: 'גיבוי', headers: ['מזהה', 'מייל', 'סוג', 'נתונים', 'עודכן'], hidden: true }
 };
+const SERVER_VERSION = 2;
+const APP_URL = 'https://adamagamadam-cell.github.io/tomer/';
 
 function doPost(e) {
   let body;
@@ -20,18 +25,25 @@ function doPost(e) {
   } catch (err) {
     return json({ ok: false, error: 'bad_json' });
   }
-  // צילום ארוחה: לא כותב לגיליון, רק מחזיר הערכה
-  if (body.action === 'photo') return json(analyzePhoto(body));
+  if (body.action === 'ping') return json({ ok: true, v: SERVER_VERSION });
   // כניסה עם קוד במייל
   if (body.action === 'login') return json(startLogin(body));
   if (body.action === 'verify') return json(verifyLogin(body));
 
+  // מכאן והלאה רק מי שנכנס עם קוד. השרת קובע מי המתאמן לפי האסימון, ולא לפי מה שהטלפון כותב.
+  const email = emailByToken(body.token);
+  if (!email) return json({ ok: false, error: 'auth' });
+  if (body.action === 'photo') return json(analyzePhoto(body));
+  if (body.action === 'plan') return json({ ok: true, plan: readPlan(email) });
+  if (body.action === 'restore') return json(restoreData(email));
+  if (body.action === 'logout') { PropertiesService.getScriptProperties().deleteProperty(tokenKey(body.token)); return json({ ok: true }); }
+
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
-    const client = (body.client && body.client.name) || '';
-    (body.events || []).forEach(function (ev) { handle(ev, client); });
-    if (body.client && body.client.email) touchUser(body.client.email);
+    const client = userName(email);
+    (body.events || []).slice(0, 100).forEach(function (ev) { handle(ev, client, email); });
+    touchUser(email);
     return json({ ok: true, n: (body.events || []).length });
   } catch (err) {
     return json({ ok: false, error: String(err) });
@@ -51,8 +63,23 @@ function setup() {
   SpreadsheetApp.getActive().toast('הגיליון מוכן לקבל נתונים ✓');
 }
 
-function handle(ev, client) {
+function handle(ev, client, email) {
   if (!ev || !ev.id) return;
+  if (ev.kind === 'consent') return setConsent(email);
+  if (ev.kind === 'state') return upsert('backup', 'state:' + email, ['state:' + email, email, 'state', JSON.stringify(ev), new Date()]);
+  if (['meal', 'workout', 'checkin'].indexOf(ev.kind) < 0) return;
+
+  // רשומה של מתאמן אחר: לא נוגעים
+  const bk = tab('backup');
+  const own = findRows(bk, ev.id);
+  if (own.length && String(bk.getRange(own[0], 2).getValue()) !== email) return;
+  if (ev.op === 'delete') deleteRows('backup', ev.id);
+  else upsert('backup', ev.id, [ev.id, email, ev.kind, JSON.stringify(ev).slice(0, 49000), new Date()]);
+
+  if (ev.kind === 'checkin') {
+    if (ev.op === 'delete') return deleteRows('checkins', ev.id);
+    return upsert('checkins', ev.id, [ev.id, client, ev.date, num(ev.weight), num(ev.waist), num(ev.workouts), num(ev.food), num(ev.sleep), ev.note || '', new Date()]);
+  }
   if (ev.kind === 'meal') {
     if (ev.op === 'delete') return deleteRows('meals', ev.id);
     upsert('meals', ev.id, [ev.id, client, ev.date, ev.time || '', ev.name || '', num(ev.kcal), num(ev.protein), new Date()]);
@@ -67,7 +94,7 @@ function handle(ev, client) {
     const summary = exercises.map(function (x) {
       return x.name + ': ' + x.sets.map(function (s) { return setText(x, s); }).join(', ');
     }).join('\n');
-    upsert('workouts', ev.id, [ev.id, client, day, time, ev.workoutName || '', ev.week || '', ev.knee, ev.notes || '', summary, new Date()]);
+    upsert('workouts', ev.id, [ev.id, client, day, time, ev.workoutName || '', ev.week || '', ev.knee == null ? (ev.pain ? 'כן: ' + ev.pain : '') : ev.knee, ev.notes || '', summary, new Date()]);
     const rows = [];
     exercises.forEach(function (x) {
       x.sets.forEach(function (s, i) {
@@ -76,7 +103,7 @@ function handle(ev, client) {
     });
     if (rows.length) {
       const sh = tab('sets');
-      sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+      sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows.map(safeRow));
     }
   }
 }
@@ -257,11 +284,13 @@ function verifyLogin(body) {
     if (found.length) {
       const row = sh.getRange(found[0], 1, 1, 4).getValues()[0];
       if (row[1]) name = String(row[1]);       // השם שבגיליון קובע
-      sh.getRange(found[0], 2, 1, 3).setValues([[name, row[2] || new Date(), new Date()]]);
+      sh.getRange(found[0], 2, 1, 3).setValues([safeRow([name, row[2] || new Date(), new Date()])]);
     } else {
-      sh.appendRow([email, name, new Date(), new Date()]);
+      sh.appendRow(safeRow([email, name, new Date(), new Date()]));
     }
-    return { ok: true, name: name };
+    const token = Utilities.getUuid() + Utilities.getUuid();
+    PropertiesService.getScriptProperties().setProperty(tokenKey(token), email);
+    return { ok: true, name: name, token: token };
   } finally {
     lock.releaseLock();
   }
@@ -297,7 +326,8 @@ function tab(key) {
     sh.setRightToLeft(true);
     sh.getRange(1, 1, 1, t.headers.length).setValues([t.headers]).setFontWeight('bold');
     sh.setFrozenRows(1);
-    if (!t.showId) sh.hideColumns(1);
+    if (t.hidden) sh.hideSheet();
+    else if (!t.showId) sh.hideColumns(1);
   }
   return sh;
 }
@@ -315,12 +345,17 @@ function upsert(key, id, row) {
   const sh = tab(key);
   const found = findRows(sh, id);
   const target = found.length ? found[0] : sh.getLastRow() + 1;
-  sh.getRange(target, 1, 1, row.length).setValues([row]);
+  sh.getRange(target, 1, 1, row.length).setValues([safeRow(row)]);
 }
 
 function deleteRows(key, id) {
   const sh = tab(key);
   findRows(sh, id).reverse().forEach(function (r) { sh.deleteRow(r); });
+}
+
+// טקסט שמתחיל ב-= או + יכול לרוץ בגיליון כנוסחה. גרש בהתחלה משאיר אותו טקסט.
+function safeRow(row) {
+  return row.map(function (v) { return typeof v === 'string' && /^[=+\-@]/.test(v) ? "'" + v : v; });
 }
 
 function num(v) {
@@ -330,4 +365,136 @@ function num(v) {
 
 function json(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ================================================================
+   הזדהות, תוכניות פרטיות ושחזור
+   ================================================================ */
+// נשמר רק גיבוב של האסימון, לא האסימון עצמו
+function tokenKey(token) {
+  const h = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(token));
+  return 'tok:' + Utilities.base64EncodeWebSafe(h);
+}
+function emailByToken(token) {
+  if (!token || String(token).length < 40) return '';
+  return PropertiesService.getScriptProperties().getProperty(tokenKey(token)) || '';
+}
+function userName(email) {
+  const sh = tab('users');
+  const found = findRows(sh, email);
+  return found.length ? String(sh.getRange(found[0], 2).getValue()) : email;
+}
+function setConsent(email) {
+  const sh = tab('users');
+  const found = findRows(sh, email);
+  sh.getRange(1, 5).setValue('אישר תנאים');
+  if (found.length) sh.getRange(found[0], 5).setValue(new Date());
+}
+
+// תוכנית ארוכה מתחלקת לכמה תאים, כי בתא אחד נכנסים עד 50,000 תווים
+function readPlan(email) {
+  const sh = tab('plans');
+  const found = findRows(sh, email);
+  if (!found.length) return null;
+  const cells = sh.getRange(found[0], 3, 1, Math.max(1, sh.getLastColumn() - 2)).getValues()[0];
+  try { return JSON.parse(cells.join('')); } catch (err) { console.error('plan of ' + email + ': ' + err); return null; }
+}
+function savePlan(email, text) {
+  email = normEmail(email);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('כתובת המייל לא תקינה');
+  let plan;
+  try { plan = JSON.parse(text); } catch (err) { throw new Error('הטקסט של התוכנית לא תקין'); }
+  if (!plan.workouts || !plan.workouts.length) throw new Error('אין בתוכנית אימונים');
+  const str = JSON.stringify(plan);
+  const parts = [];
+  for (let i = 0; i < str.length; i += 45000) parts.push(str.slice(i, i + 45000));
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = tab('plans');
+    deleteRows('plans', email);
+    // כטקסט פשוט, כדי שהגיליון לא ישנה שום תו
+    sh.getRange(sh.getLastRow() + 1, 1, 1, parts.length + 2).setNumberFormat('@').setValues([[email, Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm')].concat(parts)]);
+  } finally { lock.releaseLock(); }
+  return 'נשמר: ' + plan.workouts.length + ' אימונים עבור ' + email;
+}
+
+function restoreData(email) {
+  const sh = tab('backup');
+  const last = sh.getLastRow();
+  const events = [];
+  if (last > 1) sh.getRange(2, 1, last - 1, 4).getValues().forEach(function (r) {
+    if (String(r[1]) !== email) return;
+    try { events.push(JSON.parse(r[3])); } catch (err) { /* שורה פגומה */ }
+  });
+  return { ok: true, events: events };
+}
+
+/* ----- תפריט בגיליון למאמן ----- */
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('ADAM AGAM')
+    .addItem('תוכנית למתאמן', 'planDialog')
+    .addItem('העברת התוכניות הקיימות (פעם אחת)', 'importPlans')
+    .addSeparator()
+    .addItem('מחיקת כל הנתונים של מתאמן', 'deleteClientDialog')
+    .addToUi();
+}
+function planDialog() {
+  const html = '<div dir="rtl" style="font-family:Arial;font-size:15px">' +
+    '<p>המייל של המתאמן</p><input id="e" type="email" dir="ltr" style="width:100%;padding:8px;box-sizing:border-box">' +
+    '<p>התוכנית (הטקסט שקיבלת מ-Claude)</p><textarea id="p" dir="ltr" style="width:100%;height:220px;box-sizing:border-box"></textarea>' +
+    '<p><button id="b" style="padding:10px 20px">שמירה</button></p><p id="m"></p></div>' +
+    '<script>const g=i=>document.getElementById(i);g("b").onclick=()=>{g("m").textContent="שומר...";google.script.run' +
+    '.withSuccessHandler(t=>g("m").textContent=t).withFailureHandler(e=>g("m").textContent=e.message).savePlan(g("e").value,g("p").value)}</script>';
+  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(520).setHeight(480), 'תוכנית למתאמן');
+}
+
+// מעביר את התוכניות מהקבצים הציבוריים לגיליון. מריצים פעם אחת, לפני שהקבצים נמחקים מהאתר.
+function importPlans() {
+  const ui = SpreadsheetApp.getUi();
+  const ask = function (q) { const a = ui.prompt(q, ui.ButtonSet.OK_CANCEL); return a.getSelectedButton() === ui.Button.OK ? normEmail(a.getResponseText()) : ''; };
+  const get = function (path) { const r = UrlFetchApp.fetch(APP_URL + path, { muteHttpExceptions: true }); return r.getResponseCode() === 200 ? r.getContentText() : ''; };
+  const out = [];
+  const mine = ask('המייל שלך (המאמן), לתוכנית האישית שלך');
+  if (mine) { const t = get('data/plans/' + emailId(mine) + '.json'); out.push(t ? savePlan(mine, t) : 'לא נמצאה תוכנית עבור ' + mine); }
+  const first = ask('המייל של המתאמן הראשון. הוא ייכנס איתו לאפליקציה');
+  if (first) {
+    const c = JSON.parse(get('data/client.json') || '{}');
+    if (c.workouts) { c.goal = (c.client && c.client.goal) || ''; ['id', 'client', 'coach', 'sync', 'photo'].forEach(function (k) { delete c[k]; }); out.push(savePlan(first, JSON.stringify(c))); }
+    else out.push('לא נמצאה תוכנית עבור ' + first);
+  }
+  ui.alert(out.join('\n') || 'לא הועבר כלום');
+}
+// אותו חישוב כמו באפליקציה
+function emailId(e) {
+  let h = 5381;
+  for (let i = 0; i < e.length; i++) h = ((h * 33) ^ e.charCodeAt(i)) >>> 0;
+  return 'u' + h.toString(36);
+}
+
+function deleteClientDialog() {
+  const ui = SpreadsheetApp.getUi();
+  const a = ui.prompt('מחיקת מתאמן', 'המייל של המתאמן. כל הנתונים שלו יימחקו, ואי אפשר לשחזר.', ui.ButtonSet.OK_CANCEL);
+  if (a.getSelectedButton() !== ui.Button.OK) return;
+  const email = normEmail(a.getResponseText());
+  if (!findRows(tab('users'), email).length) return ui.alert('לא נמצא מתאמן עם המייל הזה');
+  deleteClient(email);
+  ui.alert('נמחק. נתונים שנשלחו לפני עדכון הסקריפט ולא קיבלו מייל צריך למחוק ידנית לפי השם.');
+}
+function deleteClient(email) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    const sh = tab('backup');
+    const last = sh.getLastRow();
+    const rows = last > 1 ? sh.getRange(2, 1, last - 1, 2).getValues() : [];
+    rows.filter(function (r) { return String(r[1]) === email; }).forEach(function (r) {
+      ['meals', 'workouts', 'sets', 'checkins', 'backup'].forEach(function (k) { deleteRows(k, r[0]); });
+    });
+    deleteRows('plans', email);
+    deleteRows('users', email);
+    const props = PropertiesService.getScriptProperties();
+    const all = props.getProperties();
+    Object.keys(all).forEach(function (k) { if (k.indexOf('tok:') === 0 && all[k] === email) props.deleteProperty(k); });
+  } finally { lock.releaseLock(); }
 }

@@ -1,6 +1,6 @@
 /* ADAM AGAM · אפליקציית מתאמן
-   כל התוכן של המתאמן מגיע מ-data/client.json.
-   כל הנתונים האישיים נשמרים רק בטלפון (localStorage). */
+   הגדרות כלליות: data/client.json. התוכנית האישית מגיעה מהגיליון הפרטי של המאמן אחרי כניסה.
+   הנתונים נשמרים בטלפון (localStorage) ונשלחים לגיליון של המאמן. */
 (() => {
   'use strict';
 
@@ -28,6 +28,23 @@
   const getDraft = () => load('draft', null);
   const getMeals = () => load('meals', {});
   const getSavedMeals = () => load('savedMeals', []);
+  const getCheckins = () => load('checkins', []);
+  const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+
+  let token = '';          // אסימון כניסה. בלעדיו השרת החדש לא מקבל ולא מחזיר נתונים
+  let needLogin = false;
+  async function api(body) {
+    const res = await fetch(syncUrl(), { method: 'POST', body: JSON.stringify({ ...body, token }) });
+    const ans = await res.json();
+    if (ans && ans.error === 'auth') askLogin();
+    if (!ans || ans.ok !== true) throw new Error((ans && ans.error) || 'server');
+    return ans;
+  }
+  function askLogin() {
+    if (needLogin) return;
+    needLogin = true;
+    renderPlan();
+  }
 
   /* ---------------- סנכרון לגוגל שיטס של המאמן ----------------
      כל ארוחה ואימון נכנסים לתור, ונשלחים כשיש אינטרנט. אם אין קליטה,
@@ -42,13 +59,17 @@
   }
   const mealEvent = (m, date) => ({ kind: 'meal', op: 'put', id: m.id, date, time: m.time, name: m.name, kcal: m.kcal, protein: m.protein });
   const workoutEvent = (s) => ({
-    kind: 'workout', op: 'put', id: s.id, date: s.date, workoutName: s.workoutName, week: s.week, knee: s.knee, notes: s.notes,
-    exercises: s.exercises.map((e) => ({ name: e.name, unit: e.unit, weighted: e.weighted, sets: e.sets }))
+    kind: 'workout', op: 'put', id: s.id, date: s.date, workoutId: s.workoutId, workoutName: s.workoutName, week: s.week,
+    knee: s.knee, pain: s.pain || '', painLabel: s.painLabel || '', notes: s.notes,
+    exercises: s.exercises.map((e) => ({ exId: e.exId, name: e.name, unit: e.unit, weighted: e.weighted, target: e.target, sets: e.sets }))
   });
+  const checkinEvent = (c) => ({ kind: 'checkin', op: 'put', ...c });
+  // מה שלא שייך לאימון או לארוחה מסוימים, כדי שיחזור גם בטלפון חדש
+  const queueState = () => queue({ kind: 'state', op: 'put', id: 'state', startDate: getSettings().startDate || '', savedMeals: getSavedMeals() });
   let flushing = false;
   async function flushSync() {
     const url = syncUrl();
-    if (!url || flushing || navigator.onLine === false) return;
+    if (!url || flushing || navigator.onLine === false || !getSettings().consentAt) return;
     const out = load('outbox', []);
     if (!out.length) return;
     flushing = true;
@@ -58,9 +79,10 @@
       // מוחקים מהתור רק אחרי שהגיליון אישר שקיבל.
       const res = await fetch(url, {
         method: 'POST',
-        body: JSON.stringify({ v: 1, client: { id: cfg.id, name: cfg.client.name, email: cfg.client.email || '' }, events: batch })
+        body: JSON.stringify({ v: 2, token, client: { id: cfg.id, name: cfg.client.name, email: cfg.client.email || '' }, events: batch })
       });
       const ans = await res.json();
+      if (ans && ans.error === 'auth') askLogin();
       if (!ans || ans.ok !== true) throw new Error((ans && ans.error) || 'not ok');
       const rest = load('outbox', []).filter((x) => !batch.some((b) => b.kind === x.kind && b.id === x.id && JSON.stringify(b) === JSON.stringify(x)));
       save('outbox', rest);
@@ -78,11 +100,14 @@
   function backfillSync() {
     const url = syncUrl();
     const st = getSettings();
-    if (!url || st.syncedAll === url) return;
+    const mark = url + (token ? '|v2' : '');
+    if (!url || st.syncedAll === mark) return;
     getSessions().forEach((s) => queue(workoutEvent(s)));
     const meals = getMeals();
     Object.keys(meals).forEach((k) => meals[k].forEach((m) => queue(mealEvent(m, k))));
-    const st2 = getSettings(); st2.syncedAll = url; save('settings', st2);
+    getCheckins().forEach((c) => queue(checkinEvent(c)));
+    if (token) { queue({ kind: 'consent', op: 'put', id: 'consent' }); queueState(); }
+    const st2 = getSettings(); st2.syncedAll = mark; save('settings', st2);
   }
   function updateSyncStatus() {
     const el = document.getElementById('sync-status');
@@ -90,6 +115,7 @@
     const n = load('outbox', []).length;
     const last = getSettings().lastSync;
     const errMsg = getSettings().syncError;
+    if (needLogin) { el.textContent = '☁️ צריך להתחבר פעם אחת כדי לשלוח למאמן'; return; }
     el.textContent = n
       ? `☁️ ממתין לשליחה למאמן: ${n} (יישלח כשיהיה אינטרנט)${errMsg && navigator.onLine !== false ? ` · שגיאה: ${errMsg}` : ''}`
       : `☁️ הכל נשלח למאמן${last ? ` · ${new Date(last).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}`;
@@ -135,6 +161,7 @@
     d.setDate(d.getDate() - (Math.max(1, week) - 1) * 7);
     s.startDate = dayKey(d);
     save('settings', s);
+    queueState();
   }
   function setsForWeek(week) {
     let sets = 2;
@@ -142,6 +169,8 @@
     return sets;
   }
   const exSets = (ex, week) => ex.fixedSets || setsForWeek(week);
+  // כשיש לתרגילים מספר סטים קבוע, אין מספר אחד שנכון לכולם
+  const sameSets = () => cfg.workouts.every((w) => allExercises(w).every((ex) => !ex.fixedSets));
   const unitLabel = (ex) => (ex.unit === 'seconds' ? 'שניות' : 'חזרות');
 
   function allExercises(w) {
@@ -159,11 +188,24 @@
   function renderPlan() {
     if (cfg.noPlan) {
       $('#screen-plan').innerHTML = `
+        ${loginCard()}
         <div class="card accent">
           <div class="client-name">היי ${esc(cfg.client.name)} 👋</div>
           <p>התוכנית האישית שלך בהכנה 💪</p>
-          <p class="muted small-text" style="margin-bottom:0">המאמן יעלה אותה לכאן, והיא תופיע אוטומטית כשתפתח את האפליקציה. בינתיים אפשר לרשום מה אכלת בלשונית התזונה.</p>
-        </div>`;
+          <p class="muted small-text" style="margin-bottom:0">היא תופיע כאן לבד כשתהיה מוכנה. רוצה לדעת מתי? כתוב לי.</p>
+          <div class="btn-row" style="margin-top:12px">
+            ${coachVideo()}
+            <button type="button" class="btn ${coachVideo() ? 'ghost' : ''}" data-coach-wa>💬 הודעה למאמן</button>
+          </div>
+        </div>
+        <div class="section-title"><h2>מה עושים בינתיים</h2></div>
+        <div class="card"><ul class="list-plain">
+          <li><b>1. מדידה ראשונה</b><span class="muted small-text">משקל והיקף מותניים, כדי שיהיה למה להשוות. 2 דקות.</span>
+            <button type="button" class="btn small ${getCheckins().length ? 'ghost' : ''}" data-go="progress" style="margin-top:8px">${getCheckins().length ? 'נמדדת ✓' : 'למדידה'}</button></li>
+          <li><b>2. לרשום מה אכלת</b><span class="muted small-text">שלושה ימים רגילים, בלי לשנות כלום. כותבים "3 תותים ובננה" והחישוב נעשה לבד.</span>
+            <button type="button" class="btn small ghost" data-go="food" style="margin-top:8px">ליומן התזונה</button></li>
+        </ul></div>
+        ${howTo()}`;
       return;
     }
     const week = getWeek();
@@ -210,16 +252,22 @@
 
     const opt = w.optional;
     $('#screen-plan').innerHTML = `
+      ${loginCard()}
+      ${checkinDue() ? `<div class="card accent"><b>${getCheckins().length ? 'הגיע הזמן לצ׳ק-אין השבועי' : 'עוד אין לך מדידה ראשונה'}</b>
+        <p class="muted small-text" style="margin:4px 0 10px">משקל, מותניים וכמה שאלות קצרות. 2 דקות.</p>
+        <button type="button" class="btn block" data-go="progress">${getCheckins().length ? 'לצ׳ק-אין' : 'למדידה'}</button></div>` : ''}
       <div class="card accent">
         <div class="client-head">
           <div>
             <div class="client-name">היי ${esc(cfg.client.name)} 👋</div>
             ${cfg.client.goal ? `<div class="muted">${esc(cfg.client.goal)}</div>` : ''}
           </div>
-          <div class="week-badge">שבוע ${week} · ${sets} סטים</div>
+          <div class="week-badge">שבוע ${week}${sameSets() ? ` · ${sets} סטים` : ''}</div>
         </div>
         <ul class="schedule">${(cfg.schedule || []).map((s) => `<li>${esc(s)}</li>`).join('')}</ul>
+        <button type="button" class="btn block" data-go="log" style="margin-top:12px">▶ הגעתי לחדר הכושר</button>
       </div>
+      ${howTo()}
 
       ${seg}
       ${cfg.warmup ? listBlock(cfg.warmup) : ''}
@@ -238,6 +286,32 @@
       <div class="card"><ul class="list-plain rules">${(cfg.rules || []).map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>
     `;
   }
+
+  /* ----- חלקים משותפים למסך הראשון ----- */
+  const coachVideo = () => (cfg.coach && cfg.coach.welcomeVideo
+    ? `<a class="btn" href="${esc(cfg.coach.welcomeVideo)}" target="_blank" rel="noopener">▶ סרטון היכרות</a>` : '');
+  const loginCard = () => (needLogin ? `<div class="card accent"><b>צריך להתחבר פעם אחת</b>
+    <p class="muted small-text" style="margin:4px 0 10px">כדי שרק אתה והמאמן תראו את הנתונים שלך. מה שרשמת נשאר שמור בטלפון.</p>
+    <button type="button" class="btn block" data-login>התחברות עם מייל</button></div>` : '');
+  const howTo = () => `<details class="card">
+    <summary>איך קוראים את התוכנית? סט, חזרה ומשקל ראשון</summary>
+    <p><b>חזרה</b> היא פעם אחת של התרגיל. <b>סט</b> הוא כמה חזרות ברצף, ואז מנוחה.</p>
+    <p><b dir="ltr">3 × 8–10</b> זה 3 סטים, ובכל סט 8 עד 10 חזרות.</p>
+    <p><b>באיזה משקל מתחילים?</b> קל ממה שנראה לך. עושים סט, ושואלים: כמה חזרות עוד יכולתי? 2 עד 3 זה המשקל הנכון. יותר, מוסיפים קצת בסט הבא. פחות, מורידים.</p>
+    <p><b>מתי מעלים?</b> כשכל הסטים הגיעו למספר הגבוה בטווח. האפליקציה תגיד לך.</p>
+    <p style="margin-bottom:0"><b>"תוכנית"</b> היא להסבר ולסרטונים. בחדר הכושר נכנסים ל<b>"יומן"</b> ורושמים.</p>
+  </details>`;
+  function messageCoach(text) {
+    const phone = String(cfg.coach && cfg.coach.whatsappPhone || '').replace(/\D/g, '');
+    const url = `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+    window.open(url, '_blank') || (location.href = url);
+  }
+  document.addEventListener('click', (e) => {
+    const go = e.target.closest('[data-go]');
+    if (go) return showTab(go.dataset.go);
+    if (e.target.closest('[data-coach-wa]')) return messageCoach(`היי, זה ${cfg.client.name}. מתי התוכנית שלי תהיה מוכנה?`);
+    if (e.target.closest('[data-login]')) showLogin((p) => { setProfile(p); location.reload(); }, true);
+  });
 
   $('#screen-plan').addEventListener('click', (e) => {
     const r = e.target.closest('[data-rest]');
@@ -275,7 +349,8 @@
 
   function nextWorkoutId() {
     const ws = cfg.workouts;
-    if (ws.length < 2 || getWeek() < 2) return ws[0].id;
+    // firstWeekRepeat: תוכנית שבה חוזרים על האימון הראשון לאורך כל שבוע 1
+    if (ws.length < 2 || (cfg.firstWeekRepeat && getWeek() < 2)) return ws[0].id;
     const s = getSessions();
     if (!s.length) return ws[0].id;
     const idx = ws.findIndex((w) => w.id === s[s.length - 1].workoutId);
@@ -286,7 +361,7 @@
     const w = workoutById(wid);
     const week = getWeek();
     const st = getSettings();
-    if (!st.startDate) { st.startDate = dayKey(); save('settings', st); }
+    if (!st.startDate) { st.startDate = dayKey(); save('settings', st); queueState(); }
     const draft = {
       workoutId: w.id,
       startedAt: new Date().toISOString(),
@@ -296,6 +371,7 @@
         sets: Array.from({ length: exSets(ex, week) }, () => ({ w: '', r: '', done: false }))
       })),
       knee: null,
+      pain: null,
       notes: ''
     };
     save('draft', draft);
@@ -367,13 +443,7 @@
 
       ${exs.map(exBlock).join('')}
 
-      <div class="section-title"><h2>כאב בברך</h2><span class="muted">0 עד 10</span></div>
-      <div class="card">
-        <div class="knee-value" id="knee-value" style="color:${painColor(d.knee)}">${d.knee ?? '–'}</div>
-        <div class="knee-scale">${Array.from({ length: 11 }, (_, i) =>
-          `<button type="button" data-knee="${i}" class="${d.knee === i ? 'active' : ''}" style="${d.knee === i ? `background:${painColor(i)}` : ''}">${i}</button>`).join('')}</div>
-        <div id="knee-msg">${kneeMessage(d.knee)}</div>
-      </div>
+${painBlock(d)}
 
       <div class="section-title"><h2>הערות</h2></div>
       <div class="card">
@@ -386,6 +456,29 @@
     `;
   }
 
+  // painLabel בתוכנית (למשל "כאב בברך") מפעיל דירוג חובה בסוף אימון. אצל כל השאר שאלה קצרה ולא חובה.
+  function painBlock(d) {
+    if (cfg.painLabel) return `
+      <div class="section-title"><h2>${esc(cfg.painLabel)}</h2><span class="muted">0 עד 10</span></div>
+      <div class="card">
+        <div class="knee-value" id="knee-value" style="color:${painColor(d.knee)}">${d.knee ?? '–'}</div>
+        <div class="knee-scale">${Array.from({ length: 11 }, (_, i) =>
+          `<button type="button" data-knee="${i}" class="${d.knee === i ? 'active' : ''}" style="${d.knee === i ? `background:${painColor(i)}` : ''}">${i}</button>`).join('')}</div>
+        <div id="knee-msg">${kneeMessage(d.knee)}</div>
+      </div>`;
+    const on = d.pain != null;
+    return `
+      <div class="section-title"><h2>כאב לך משהו?</h2></div>
+      <div class="card">
+        <div class="btn-row">
+          <button type="button" class="btn small ${on ? 'ghost' : ''}" data-pain="no">לא</button>
+          <button type="button" class="btn small ${on ? '' : 'ghost'}" data-pain="yes">כן</button>
+        </div>
+        ${on ? `<input class="input" id="pain-where" style="margin-top:10px" placeholder="איפה ובאיזה תרגיל?" value="${esc(d.pain)}">
+        <div class="alert amber" style="margin-top:10px">עצור את התרגיל שכואב וכתוב למאמן. כאב חד, נפיחות, מפרק שננעל, או כאב שיורד לרגל או ליד: פנה לרופא. כאב בחזה, עילפון או קוצר נשימה חריג: 101.</div>` : ''}
+      </div>`;
+  }
+
   function kneeMessage(p) {
     if (p == null) return '<div class="knee-hint muted">בחר מספר</div>';
     if (p >= 6) return '<div class="alert">⛔ לעצור את התרגיל ולעדכן את המאמן</div>';
@@ -396,8 +489,8 @@
   function finishWorkout() {
     const d = getDraft();
     if (!d) return;
-    if (d.knee == null) {
-      toast('נא לסמן כאב בברך (0 עד 10)');
+    if (cfg.painLabel && d.knee == null) {
+      toast(`נא לסמן ${cfg.painLabel} (0 עד 10)`);
       $('#knee-value').scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
@@ -420,7 +513,9 @@
       workoutName: w.name,
       week: d.week,
       exercises,
-      knee: d.knee,
+      knee: d.knee ?? null,
+      painLabel: cfg.painLabel || '',
+      pain: d.pain != null ? (d.pain.trim() || 'לא צוין איפה') : '',
       notes: (d.notes || '').trim()
     };
     const all = getSessions();
@@ -440,6 +535,7 @@
     const d = getDraft();
     if (!d) return;
     if (e.target.id === 'notes') { d.notes = e.target.value; save('draft', d); return; }
+    if (e.target.id === 'pain-where') { d.pain = e.target.value; save('draft', d); return; }
     const row = e.target.closest('.set-row');
     if (row && e.target.dataset.f) {
       d.exercises[+row.dataset.ex].sets[+row.dataset.set][e.target.dataset.f] = e.target.value;
@@ -499,6 +595,14 @@
     if (add) { d.exercises[+add.dataset.addset].sets.push({ w: '', r: '', done: false }); save('draft', d); renderLog(); return; }
     const rm = t.closest('[data-delset]');
     if (rm) { d.exercises[+rm.dataset.delset].sets.pop(); save('draft', d); renderLog(); return; }
+    const pn = t.closest('[data-pain]');
+    if (pn) {
+      d.pain = pn.dataset.pain === 'yes' ? (d.pain ?? '') : null;
+      save('draft', d);
+      const y = window.scrollY; renderLog(); window.scrollTo(0, y);
+      if (d.pain != null) $('#pain-where').focus({ preventScroll: true });
+      return;
+    }
     const k = t.closest('[data-knee]');
     if (k) {
       d.knee = +k.dataset.knee;
@@ -540,7 +644,7 @@
         <h2 style="margin:6px 0">כל הכבוד, ${esc(cfg.client.name)}!</h2>
         <p class="muted" style="margin:0">${esc(s.workoutName)} נשמר ביומן.</p>
       </div>
-      ${s.knee >= 6 ? '<div class="alert">⛔ כאב בברך ' + s.knee + '/10: לעצור את התרגיל ולעדכן את המאמן</div><div style="height:12px"></div>' : ''}
+      ${s.knee >= 6 ? '<div class="alert">⛔ ' + esc(painName(s)) + ' ' + s.knee + '/10: לעצור את התרגיל ולעדכן את המאמן</div><div style="height:12px"></div>' : ''}
       <button type="button" class="btn block big" data-wa="${s.id}">💬 שלח סיכום למאמן</button>
       <div style="height:12px"></div>
       <div class="card"><div class="hist-body" style="margin:0">${sessionDetails(s)}</div></div>
@@ -605,7 +709,7 @@
             <button type="button" id="week-plus" aria-label="שבוע הבא">+</button>
           </div>
         </div>
-        <p class="muted small-text" style="margin:8px 0 14px">השבוע: ${setsForWeek(week)} סטים בכל תרגיל</p>
+        <p class="muted small-text" style="margin:8px 0 14px">${sameSets() ? `השבוע: ${setsForWeek(week)} סטים בכל תרגיל` : 'מספר הסטים כתוב בכל תרגיל'}</p>
         ${startBtns}
       </div>
 
@@ -625,13 +729,15 @@
     updateSyncStatus();
   }
 
+  const painName = (s) => s.painLabel || cfg.painLabel || 'כאב';
   function sessionDetails(s) {
     const lines = s.exercises.map((e) => {
       const ex = findExercise(e.exId) || e;
       return `<div class="line"><b>${esc(e.name)}</b><br><span class="muted">${e.sets.map((x) => esc(setText({ ...ex, weighted: e.weighted, unit: e.unit }, x))).join(' · ')}</span></div>`;
     }).join('');
     return `${lines}
-      <div class="line">כאב בברך: <span class="pain-dot" style="background:${painColor(s.knee)}">${s.knee ?? '–'}</span></div>
+      ${s.knee != null ? `<div class="line">${esc(painName(s))}: <span class="pain-dot" style="background:${painColor(s.knee)}">${s.knee}</span></div>` : ''}
+      ${s.pain ? `<div class="line">כאב: ${esc(s.pain)}</div>` : ''}
       ${s.notes ? `<div class="line">הערות: ${esc(s.notes)}</div>` : ''}`;
   }
 
@@ -642,7 +748,7 @@
           <div class="hist-row">
             <div><div class="hist-date">${esc(fmtDate(s.date))}</div>
             <div class="muted small-text">${esc(s.workoutName)} · שבוע ${s.week}</div></div>
-            <span class="pain-dot" style="background:${painColor(s.knee)}" title="כאב בברך">${s.knee ?? '–'}</span>
+            ${s.knee != null ? `<span class="pain-dot" style="background:${painColor(s.knee)}" title="${esc(painName(s))}">${s.knee}</span>` : ''}
           </div>
         </summary>
         <div class="hist-body">${sessionDetails(s)}</div>
@@ -654,6 +760,27 @@
   }
 
   /* ----- גרף התקדמות ----- */
+  function lineChart(points, metric) {
+    const W = 320, H = 170, padL = 34, padR = 12, padT = 16, padB = 28;
+    const vals = points.map((p) => p.val);
+    let min = Math.min(...vals), max = Math.max(...vals);
+    if (min === max) { min = Math.max(0, min - 5); max = max + 5; }
+    const x = (i) => points.length === 1 ? (padL + W - padR) / 2 : padL + (i * (W - padL - padR)) / (points.length - 1);
+    const y = (v) => padT + (1 - (v - min) / (max - min)) * (H - padT - padB);
+    const path = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.val).toFixed(1)}`).join(' ');
+    const grid = [min, (min + max) / 2, max].map((v) =>
+      `<line x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" stroke="#222a38" stroke-width="1"/>
+       <text x="${padL - 6}" y="${y(v) + 4}" fill="#8b95a8" font-size="11" text-anchor="end">${Math.round(v * 10) / 10}</text>`).join('');
+    const labelsIdx = points.length <= 6 ? points.map((_, i) => i) : [0, Math.floor((points.length - 1) / 2), points.length - 1];
+    const xLabels = labelsIdx.map((i) =>
+      `<text x="${x(i)}" y="${H - 8}" fill="#8b95a8" font-size="11" text-anchor="middle">${fmtShort(points[i].date)}</text>`).join('');
+    const dots = points.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.val)}" r="4" fill="#5c9dff"/>`).join('');
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}" direction="ltr" role="img" aria-label="${esc(metric)}">
+        ${grid}
+        <path d="${path}" fill="none" stroke="#2f7bff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+        ${dots}${xLabels}
+      </svg>`;
+  }
   function progressView(exId) {
     const ex = findExercise(exId);
     if (!ex) return '';
@@ -670,30 +797,12 @@
     if (!points.length) return '<p class="muted center">עוד אין נתונים לתרגיל הזה</p>';
 
     const metric = weighted ? 'משקל מקסימלי (ק״ג)' : 'זמן מקסימלי (שניות)';
-    const W = 320, H = 170, padL = 34, padR = 12, padT = 16, padB = 28;
-    const vals = points.map((p) => p.val);
-    let min = Math.min(...vals), max = Math.max(...vals);
-    if (min === max) { min = Math.max(0, min - 5); max = max + 5; }
-    const x = (i) => points.length === 1 ? (padL + W - padR) / 2 : padL + (i * (W - padL - padR)) / (points.length - 1);
-    const y = (v) => padT + (1 - (v - min) / (max - min)) * (H - padT - padB);
-    const path = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.val).toFixed(1)}`).join(' ');
-    const grid = [min, (min + max) / 2, max].map((v) =>
-      `<line x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" stroke="#222a38" stroke-width="1"/>
-       <text x="${padL - 6}" y="${y(v) + 4}" fill="#8b95a8" font-size="11" text-anchor="end">${Math.round(v * 10) / 10}</text>`).join('');
-    const labelsIdx = points.length <= 6 ? points.map((_, i) => i) : [0, Math.floor((points.length - 1) / 2), points.length - 1];
-    const xLabels = labelsIdx.map((i) =>
-      `<text x="${x(i)}" y="${H - 8}" fill="#8b95a8" font-size="11" text-anchor="middle">${fmtShort(points[i].date)}</text>`).join('');
-    const dots = points.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.val)}" r="4" fill="#5c9dff"/>`).join('');
     const last = points[points.length - 1], first = points[0];
     const diff = Math.round((last.val - first.val) * 10) / 10;
 
     return `
       <div class="muted small-text" style="margin-top:10px">${metric}${points.length > 1 ? ` · ${diff >= 0 ? '+' : ''}${diff} מההתחלה` : ''}</div>
-      <svg class="chart" viewBox="0 0 ${W} ${H}" direction="ltr" role="img" aria-label="${esc(metric)}">
-        ${grid}
-        <path d="${path}" fill="none" stroke="#2f7bff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
-        ${dots}${xLabels}
-      </svg>
+      ${lineChart(points, metric)}
       <ul class="list-plain small-text">
         ${points.slice().reverse().slice(0, 8).map((p) =>
           `<li><b>${esc(fmtDate(p.date))}</b><span class="muted">${p.sets.map((s) => esc(setText(ex, s))).join(' · ')}</span></li>`).join('')}
@@ -713,7 +822,8 @@
     });
     if (!s.exercises.length) lines.push('(לא נרשמו סטים)');
     lines.push('');
-    lines.push(`🦵 כאב בברך: ${s.knee}/10${s.knee >= 6 ? ' ⛔' : ''}`);
+    if (s.knee != null) lines.push(`${painName(s)}: ${s.knee}/10${s.knee >= 6 ? ' ⛔' : ''}`);
+    if (s.pain) lines.push(`⚠️ כאב: ${s.pain}`);
     if (s.notes) lines.push(`📝 הערות: ${s.notes}`);
     return lines.join('\n');
   }
@@ -721,9 +831,7 @@
   function sendWhatsApp(sessionId) {
     const s = getSessions().find((x) => x.id === sessionId);
     if (!s) return;
-    const phone = String(cfg.coach && cfg.coach.whatsappPhone || '').replace(/\D/g, '');
-    const url = `https://wa.me/${phone}?text=${encodeURIComponent(summaryText(s))}`;
-    window.open(url, '_blank') || (location.href = url);
+    messageCoach(summaryText(s));
   }
 
   /* ----- גיבוי ושחזור ----- */
@@ -736,6 +844,7 @@
         sessions: getSessions(),
         meals: getMeals(),
         savedMeals: getSavedMeals(),
+        checkins: getCheckins(),
         barcodes: load('barcodes', {}),
         settings: getSettings(),
         draft: getDraft()
@@ -775,7 +884,8 @@
         save('meals', d.meals || {});
         save('savedMeals', d.savedMeals || []);
         save('barcodes', d.barcodes || {});
-        save('settings', d.settings || {});
+        save('checkins', d.checkins || []);
+        save('settings', { ...(d.settings || {}), consentAt: getSettings().consentAt });
         if (d.draft) save('draft', d.draft); else localStorage.removeItem(key('draft'));
         toast('הנתונים שוחזרו ✓');
         { const st = getSettings(); delete st.syncedAll; save('settings', st); backfillSync(); }
@@ -953,6 +1063,7 @@
     no_credit: 'הקרדיט לצילום נגמר. אפשר לרשום ידנית בינתיים.',
     limit: 'הגעתם למכסת הצילומים להיום. אפשר לרשום ידנית.',
     refusal: 'לא הצלחתי לנתח את התמונה. נסו שוב או רשמו ידנית.',
+    auth: 'צריך להתחבר פעם אחת. לחצו על "תוכנית" ואז על "התחברות".',
     bad_image: 'התמונה לא תקינה. נסו לצלם שוב.'
   };
 
@@ -966,7 +1077,7 @@
       const image = await shrinkImage(file);
       const res = await fetch(syncUrl(), {
         method: 'POST',
-        body: JSON.stringify({ action: 'photo', client: { id: cfg.id, name: cfg.client.name }, mime: 'image/jpeg', image, hint: f.name.value.trim() })
+        body: JSON.stringify({ action: 'photo', token, client: { id: cfg.id, name: cfg.client.name }, mime: 'image/jpeg', image, hint: f.name.value.trim() })
       });
       const ans = await res.json();
       if (!ans || !ans.ok) throw new Error((ans && ans.error) || 'api');
@@ -1003,7 +1114,7 @@
     if (f.fav.checked) {
       const saved = getSavedMeals();
       saved.push({ id: uid(), name: m.name || 'ארוחה', kcal: Math.round(m.kcal), protein: m.protein });
-      save('savedMeals', saved);
+      save('savedMeals', saved); queueState();
     }
     toast('נוסף ✓');
     renderFood();
@@ -1019,7 +1130,7 @@
     }
     const u = e.target.closest('[data-unsave]');
     if (u) {
-      if (confirm('להסיר מהארוחות הקבועות?')) { save('savedMeals', getSavedMeals().filter((x) => x.id !== u.dataset.unsave)); renderFood(); }
+      if (confirm('להסיר מהארוחות הקבועות?')) { save('savedMeals', getSavedMeals().filter((x) => x.id !== u.dataset.unsave)); queueState(); renderFood(); }
       return;
     }
     const d = e.target.closest('[data-del-meal]');
@@ -1317,7 +1428,7 @@
       if (fav) {
         const s = getSavedMeals();
         s.push({ id: uid(), name: m.name, kcal: Math.round(m.kcal), protein: m.protein });
-        save('savedMeals', s);
+        save('savedMeals', s); queueState();
       }
       close();
       toast(`${m.name} נוסף ✓`);
@@ -1433,6 +1544,8 @@
   function showTab(name) {
     $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
     $$('.screen').forEach((s) => s.classList.toggle('active', s.id === `screen-${name}`));
+    if (name === 'progress') renderProgress();
+    if (name === 'plan') renderPlan();
     if (name === 'food') renderFood(); // היום יכול להתחלף כשהאפליקציה פתוחה
     if (name === 'log' && !getDraft()) { if (logView !== 'done') renderLog(); }
     window.scrollTo(0, 0);
@@ -1440,7 +1553,7 @@
   }
   $$('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 
-  function renderAll() { renderPlan(); renderLog(); renderFood(); }
+  function renderAll() { renderPlan(); renderLog(); renderFood(); renderProgress(); }
 
   /* ---------------- משתמש ----------------
      בפתיחה הראשונה כל מתאמן חדש כותב שם ומייל ומקבל קוד במייל. אחרי האישור
@@ -1472,12 +1585,14 @@
     bad_code: 'הקוד לא נכון. נסו שוב.'
   };
 
-  function showLogin(done) {
+  function showLogin(done, again) {
     document.body.classList.add('login-on');
     const el = document.createElement('div');
     el.id = 'login';
     document.body.appendChild(el);
-    let step = 'details', name = '', email = '', busy = false;
+    let step = 'details', name = (again && cfg.client.name) || '', email = (again && cfg.client.email) || '', busy = false;
+    const keepId = again ? cfg.id : '';
+    const ios = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone;
     const call = async (body) => {
       if (navigator.onLine === false) throw new Error('offline');
       const res = await fetch(syncUrl(), { method: 'POST', body: JSON.stringify(body) });
@@ -1492,6 +1607,8 @@
       el.innerHTML = step === 'details' ? `
         <form class="card login-card" id="login-form" autocomplete="on">
           <h2>ברוכים הבאים 👋</h2>
+          ${again ? '' : `<p>כאן תמצא את תוכנית האימון שלך, יומן אימונים ומעקב תזונה. ${esc((cfg.coach && cfg.coach.name) || 'המאמן')} מלווה אותך ורואה את ההתקדמות.</p>
+          ${ios ? '<div class="est-miss">באייפון: לפני שמתחברים, לחץ ב-Safari על כפתור השיתוף (ריבוע עם חץ למעלה), בחר "הוסף למסך הבית", ופתח את האפליקציה מהאייקון החדש.</div>' : ''}`}
           <p class="muted">פעם אחת בלבד: איך קוראים לך${syncUrl() ? ', ולאיזה מייל לשלוח קוד כניסה' : ''}?</p>
           <input class="input" name="name" placeholder="שם" autocomplete="name" value="${esc(name)}" required>
           ${syncUrl() ? `<input class="input" name="email" type="email" inputmode="email" autocomplete="email" dir="ltr" placeholder="name@gmail.com" value="${esc(email)}" required>` : ''}
@@ -1527,7 +1644,7 @@
         busy = true; render();
         try {
           const ans = await call({ action: 'verify', email, code, name });
-          finish({ id: emailId(email), name: ans.name || name, email });
+          finish({ id: keepId || emailId(email), name: ans.name || name, email, token: ans.token || '', fresh: true });
         } catch (err) { busy = false; render(errText(err)); }
       }
     });
@@ -1543,15 +1660,21 @@
 
   function logout() {
     if (!confirm('להתנתק? הנתונים שלך נשארים שמורים בטלפון ויחזרו כשתתחבר שוב עם אותו מייל.')) return;
+    if (token) api({ action: 'logout' }).catch(() => {});
     localStorage.removeItem(PROFILE_KEY);
     try { sessionStorage.removeItem('aa-tab'); } catch { /* */ }
-    location.reload();
+    setTimeout(() => location.reload(), 400);
   }
+
+  let baseId = '', basePlan = null; // התוכנית שעוד יושבת ב-client.json, עד שהיא עוברת לגיליון
+  const pickPlan = (c) => { const p = { goal: c.goal || (c.client && c.client.goal) || '' }; PLAN_FIELDS.forEach((f) => { p[f] = c[f]; }); return p; };
 
   async function init() {
     try {
       const res = await fetch('data/client.json', { cache: 'no-cache' });
       cfg = await res.json();
+      baseId = cfg.id;
+      basePlan = cfg.workouts && cfg.workouts.length ? pickPlan(cfg) : null;
       fetch('data/foods.json').then((r) => r.json()).then((d) => window.FoodCalc && FoodCalc.setFoods(d.foods)).catch(() => {});
     } catch {
       $('#screen-plan').innerHTML = '<div class="card center">לא הצלחתי לטעון את התוכנית. נסה לפתוח שוב עם אינטרנט.</div>';
@@ -1564,35 +1687,198 @@
   }
 
   // החלקים בקובץ שהם התוכנית האישית (לא הגדרות כלליות)
-  const PLAN_FIELDS = ['schedule', 'setsByWeek', 'nutrition', 'rules', 'warmup', 'cooldown', 'workouts'];
+  const PLAN_FIELDS = ['schedule', 'setsByWeek', 'firstWeekRepeat', 'painLabel', 'nutrition', 'rules', 'warmup', 'cooldown', 'workouts'];
 
-  /* תוכנית למתאמן חדש: הקובץ data/plans/<מזהה>.json. אם אין קובץ, אין תוכנית
-     ואין יעדים, רק יומן תזונה. התוכנית האחרונה נשמרת בטלפון לשימוש בלי אינטרנט. */
-  async function loadPlan() {
+  /* התוכנית מגיעה מהגיליון הפרטי, רק עם אסימון. התוכנית האחרונה נשמרת בטלפון לשימוש בלי אינטרנט.
+     הקבצים הציבוריים הם גיבוי זמני, עד שהתוכניות עוברות לגיליון. */
+  async function publicPlan() {
+    if (cfg.id === baseId && basePlan) return basePlan;
     try {
       const r = await fetch(`data/plans/${cfg.id}.json`, { cache: 'no-cache' });
-      if (r.ok) { const p = await r.json(); save('plan', p); return p; }
-      if (r.status === 404) { localStorage.removeItem(key('plan')); return null; }
+      if (r.ok) return await r.json();
     } catch { /* אין רשת */ }
-    return load('plan', null);
+    return null;
   }
+  async function fetchPlan() {
+    if (token) {
+      try {
+        const ans = await api({ action: 'plan' });
+        if (ans.plan) return ans.plan;
+      } catch { /* אין רשת או שצריך להתחבר */ }
+    }
+    return publicPlan();
+  }
+  function applyPlan(plan) {
+    PLAN_FIELDS.forEach((f) => { cfg[f] = plan ? plan[f] : undefined; });
+    cfg.client.goal = (plan && plan.goal) || '';
+    cfg.noPlan = !(plan && plan.workouts && plan.workouts.length);
+    planWorkoutId = null;
+  }
+  async function refreshPlan() {
+    const plan = await fetchPlan();
+    if (!plan || getDraft() || JSON.stringify(plan) === JSON.stringify(load('plan', null))) return;
+    save('plan', plan);
+    applyPlan(plan);
+    renderAll();
+  }
+
+  /* ----- שחזור מהגיליון: אחרי כניסה מחזירים מה שחסר בטלפון ----- */
+  async function restoreFromCloud() {
+    const { events } = await api({ action: 'restore' });
+    const sessions = getSessions(), meals = getMeals(), checkins = getCheckins();
+    const has = (list, id) => list.some((x) => x.id === id);
+    let n = 0;
+    events.forEach((ev) => {
+      const { kind, op, ...x } = ev;
+      if (kind === 'workout' && !has(sessions, x.id)) { sessions.push(x); n++; }
+      if (kind === 'checkin' && !has(checkins, x.id)) { checkins.push(x); n++; }
+      if (kind === 'meal') {
+        const day = (meals[x.date] = meals[x.date] || []);
+        if (!has(day, x.id)) { day.push({ id: x.id, time: x.time, name: x.name, kcal: x.kcal, protein: x.protein }); n++; }
+      }
+      if (kind === 'state') {
+        const st = getSettings();
+        if (!st.startDate && x.startDate) { st.startDate = x.startDate; save('settings', st); }
+        if (!getSavedMeals().length && x.savedMeals) save('savedMeals', x.savedMeals);
+      }
+    });
+    Object.values(meals).forEach((l) => l.sort((a, b) => ((a.time || '') < (b.time || '') ? -1 : 1)));
+    save('sessions', sessions.sort(byDate)); save('checkins', checkins.sort(byDate)); save('meals', meals);
+    if (n) toast(`שוחזרו ${n} רישומים ✓`);
+  }
+
+  /* ----- הסכמה: פעם אחת, לפני שנשלח משהו ----- */
+  function showConsent() {
+    return new Promise((done) => {
+      document.body.classList.add('login-on');
+      const el = document.createElement('div');
+      el.id = 'login';
+      const coach = esc((cfg.coach && cfg.coach.name) || 'המאמן');
+      el.innerHTML = `<form class="card login-card" id="consent-form">
+        <h2>לפני שמתחילים</h2>
+        ${cfg.coach && cfg.coach.note ? `<p>${esc(cfg.coach.note)}</p>` : ''}
+        <ul class="list-plain">
+          <li><b>מה נשמר</b><span class="muted small-text">שם, מייל, אימונים, ארוחות, משקל, היקף מותניים, ומה שתכתוב על כאב.</span></li>
+          <li><b>מי רואה</b><span class="muted small-text">${coach} בלבד, כדי ללוות אותך. הנתונים נשמרים בטלפון שלך ובגיליון גוגל פרטי.</span></li>
+          <li><b>צילום ארוחה</b><span class="muted small-text">התמונה נשלחת לשירות AI של Anthropic כדי להעריך קלוריות. לא חובה להשתמש בזה.</span></li>
+          <li><b>פרסום</b><span class="muted small-text">שום תוצאה או תמונה שלך לא תפורסם בלי לבקש ממך בנפרד.</span></li>
+          <li><b>הבחירה שלך</b><span class="muted small-text">לא חובה למסור נתונים, אבל בלעדיהם אי אפשר ללוות דרך האפליקציה. אפשר לבקש עותק או מחיקה בכל זמן.</span></li>
+        </ul>
+        <label class="check"><input type="checkbox" required> קראתי ואני מסכים</label>
+        <button type="submit" class="btn block">המשך</button>
+      </form>`;
+      document.body.appendChild(el);
+      el.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const st = getSettings(); st.consentAt = new Date().toISOString(); save('settings', st);
+        el.remove(); document.body.classList.remove('login-on');
+        done();
+      });
+    });
+  }
+
+  /* ================================================================
+     מסך 4: התקדמות וצ'ק-אין שבועי
+     ================================================================ */
+  const daysSince = (k) => Math.floor((parseDay(dayKey()) - parseDay(k)) / 86400000);
+  function checkinDue() {
+    const c = getCheckins();
+    return !c.length || daysSince(c[c.length - 1].date) >= 7;
+  }
+  function measureView(field, label, unit) {
+    const pts = getCheckins().filter((c) => c[field] != null).map((c) => ({ date: parseDay(c.date), val: c[field] }));
+    if (!pts.length) return '';
+    const diff = Math.round((pts[pts.length - 1].val - pts[0].val) * 10) / 10;
+    return `<div class="card"><div class="client-head"><b>${label}</b><span><b dir="ltr">${pts[pts.length - 1].val}</b> ${unit}</span></div>
+      ${pts.length > 1 ? `<div class="muted small-text"><bdi dir="ltr">${diff > 0 ? '+' : ''}${diff}</bdi> ${unit} מהמדידה הראשונה</div>${lineChart(pts, label)}`
+        : '<p class="muted small-text" style="margin:6px 0 0">זו נקודת ההתחלה. הגרף יופיע אחרי המדידה הבאה.</p>'}</div>`;
+  }
+  let editCheckin = false;
+  function renderProgress() {
+    const list = getCheckins();
+    const open = checkinDue() || editCheckin;
+    const last7 = getSessions().filter((s) => Date.now() - new Date(s.date) < 7 * 86400000).length;
+    const scale = (name, label, lo, hi) => `<fieldset class="scale"><legend>${label}</legend><div>
+      ${[1, 2, 3, 4, 5].map((v) => `<label><input type="radio" name="${name}" value="${v}"><span>${v}</span></label>`).join('')}</div>
+      <p class="muted small-text"><span>${lo}</span><span>${hi}</span></p></fieldset>`;
+    $('#screen-progress').innerHTML = `
+      <div class="card accent">
+        <div class="client-name">${list.length ? 'צ׳ק-אין שבועי' : 'מדידה ראשונה'}</div>
+        ${open ? `<p class="muted small-text" style="margin:6px 0 0">פעם בשבוע, באותו יום ובאותה שעה, בבוקר לפני האוכל. המשקל קופץ מיום ליום, אז מסתכלים על הכיוון לאורך שבועות.</p>`
+          : `<p class="muted small-text" style="margin:6px 0 10px">נעשה השבוע ✓ הבא בעוד ${7 - daysSince(list[list.length - 1].date)} ימים.</p>
+            <div class="btn-row"><button type="button" class="btn small" data-ci-wa>💬 שליחה למאמן</button><button type="button" class="btn small ghost" data-ci-edit>תיקון</button></div>`}
+      </div>
+      ${open ? `<form class="card" id="checkin-form" autocomplete="off">
+        <div class="form-grid">
+          <label class="field"><span>משקל (ק״ג)</span><input class="input" name="weight" type="number" inputmode="decimal" min="30" max="300" step="0.1"></label>
+          <label class="field"><span>היקף מותניים (ס״מ)</span><input class="input" name="waist" type="number" inputmode="decimal" min="40" max="220" step="0.5"></label>
+          <p class="muted small-text full" style="margin:0">מותניים: סרט מדידה בגובה הטבור, אחרי נשיפה רגילה, בלי להכניס את הבטן.</p>
+        </div>
+        ${list.length || !cfg.noPlan ? `
+        <label class="field" style="margin-top:14px"><span>כמה אימונים עשית השבוע?</span><input class="input" name="workouts" type="number" inputmode="numeric" min="0" max="14" value="${last7}"></label>
+        ${scale('food', 'איך היה האוכל השבוע?', 'קשה מאוד', 'לפי התוכנית')}
+        ${scale('sleep', 'איך ישנת?', 'גרוע', 'מצוין')}
+        <label class="field"><span>מה היה הכי קשה, ומה אתה צריך ממני?</span><textarea name="note" rows="3"></textarea></label>` : ''}
+        <button type="submit" class="btn block" style="margin-top:14px">שמירה</button>
+      </form>` : ''}
+      ${list.length ? `<div class="section-title"><h2>השינוי שלך</h2></div>
+        ${measureView('waist', 'היקף מותניים', 'ס״מ')}${measureView('weight', 'משקל', 'ק״ג')}
+        <p class="muted small-text" style="margin:0 4px 14px">מותניים יורדים והמשקל כמעט לא זז? זה יכול לקרות כשבונים שריר ויורדים בשומן יחד.</p>` : ''}
+    `;
+    if (editCheckin && list.length) {
+      const c = list[list.length - 1], f = $('#checkin-form');
+      ['weight', 'waist', 'workouts', 'food', 'sleep', 'note'].forEach((k) => { if (f[k] && c[k] != null) f[k].value = c[k]; });
+    }
+  }
+  const checkinText = (c) => [`צ׳ק-אין שבועי: ${cfg.client.name}`, `📅 ${fmtDate(parseDay(c.date))}`,
+    c.weight != null && `משקל: ${c.weight} ק״ג`, c.waist != null && `מותניים: ${c.waist} ס״מ`,
+    c.workouts != null && `אימונים השבוע: ${c.workouts}`, c.food != null && `אוכל: ${c.food}/5`, c.sleep != null && `שינה: ${c.sleep}/5`,
+    c.note && `📝 ${c.note}`].filter(Boolean).join('\n');
+  $('#screen-progress').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const val = (k) => (f[k] && f[k].value !== '' ? num(f[k].value) : null);
+    const list = getCheckins();
+    const old = editCheckin ? list.pop() : null;
+    const c = { id: old ? old.id : uid(), date: old ? old.date : dayKey(), weight: val('weight'), waist: val('waist'),
+      workouts: val('workouts'), food: val('food'), sleep: val('sleep'), note: f.note ? f.note.value.trim() : '' };
+    if (c.weight == null && c.waist == null && c.food == null && c.sleep == null && !c.note) { toast('עוד לא מילאת כלום'); return; }
+    list.push(c);
+    save('checkins', list);
+    queue(checkinEvent(c));
+    editCheckin = false;
+    renderProgress();
+    window.scrollTo(0, 0);
+    toast('נשמר ✓');
+  });
+  $('#screen-progress').addEventListener('click', (e) => {
+    if (e.target.closest('[data-ci-edit]')) { editCheckin = true; renderProgress(); }
+    if (e.target.closest('[data-ci-wa]')) { const l = getCheckins(); messageCoach(checkinText(l[l.length - 1])); }
+  });
 
   async function start(profile) {
     cfg.id = profile.id;
     cfg.client.name = profile.name;
     cfg.client.email = profile.email || '';
-    if (!profile.legacy) {
-      const plan = await loadPlan();
-      PLAN_FIELDS.forEach((f) => { cfg[f] = plan ? plan[f] : undefined; });
-      cfg.client.goal = (plan && plan.goal) || '';
-      cfg.noPlan = !(plan && plan.workouts && plan.workouts.length);
+    token = profile.token || '';
+    if (!getSettings().consentAt) await showConsent();
+    if (profile.fresh) {
+      if (token && navigator.onLine !== false) await restoreFromCloud().catch(() => toast('השחזור לא הצליח. התנתק והתחבר שוב כדי לנסות.', 5000));
+      const { fresh, ...p } = profile; setProfile(p);
     }
+    let plan = load('plan', null);
+    if (!plan) { plan = await fetchPlan(); if (plan) save('plan', plan); } else refreshPlan();
+    applyPlan(plan);
     if (navigator.storage && navigator.storage.persist) {
       navigator.storage.persist().catch(() => {});
     }
     renderAll();
     backfillSync();
     flushSync();
+    // השרת כבר דורש הזדהות, והטלפון הזה עוד לא מחובר
+    if (!token && syncUrl() && navigator.onLine !== false) {
+      fetch(syncUrl(), { method: 'POST', body: '{"action":"ping"}' }).then((r) => r.json()).then((a) => { if (a.v >= 2) askLogin(); }).catch(() => {});
+    }
     window.addEventListener('online', flushSync);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) flushSync(); });
     setInterval(() => { if (load('outbox', []).length) flushSync(); }, 60000);

@@ -6,7 +6,9 @@
   },
   "coach": {
     "name": "אדם אגם",
-    "whatsappPhone": ""
+    "whatsappPhone": "",
+    "welcomeVideo": "",
+    "note": ""
   },
   "sync": {
     "url": "https://script.google.com/macros/s/AKfycbzvTQAGRz5YWRBN6BM3cdsBbEDX70A3yzIvtEU93cn8AF6XGho-G_ct52kFh5fBn7h5/exec"
@@ -17,8 +19,14 @@
     "שבועות 1–2: 2 סטים בכל תרגיל · משבוע 3: 3 סטים"
   ],
   "setsByWeek": [
-    { "fromWeek": 1, "sets": 2 },
-    { "fromWeek": 3, "sets": 3 }
+    {
+      "fromWeek": 1,
+      "sets": 2
+    },
+    {
+      "fromWeek": 3,
+      "sets": 3
+    }
   ],
   "nutrition": {
     "calories": 2490,
@@ -34,18 +42,36 @@
     "title": "חימום",
     "duration": "8 דקות",
     "items": [
-      { "name": "הליכה בשיפוע קל", "detail": "5 דקות" },
-      { "name": "מוביליטי", "detail": "סיבובי מפרקים, חתול-פרה ו-10 סקוואטים בלי משקל" },
-      { "name": "הליכה צידית עם גומייה מעל הברכיים", "detail": "2 סטים של 10 צעדים לכל צד. הברכיים נשארות מעל כפות הרגליים." }
+      {
+        "name": "הליכה בשיפוע קל",
+        "detail": "5 דקות"
+      },
+      {
+        "name": "מוביליטי",
+        "detail": "סיבובי מפרקים, חתול-פרה ו-10 סקוואטים בלי משקל"
+      },
+      {
+        "name": "הליכה צידית עם גומייה מעל הברכיים",
+        "detail": "2 סטים של 10 צעדים לכל צד. הברכיים נשארות מעל כפות הרגליים."
+      }
     ]
   },
   "cooldown": {
     "title": "סיום",
     "duration": "5 דקות",
     "items": [
-      { "name": "מתיחת כופפי ירך בכריעה", "detail": "30 שניות לכל צד" },
-      { "name": "מתיחת חזה על הקיר", "detail": "30 שניות לכל צד" },
-      { "name": "תנוחת הילד", "detail": "30 שניות" }
+      {
+        "name": "מתיחת כופפי ירך בכריעה",
+        "detail": "30 שניות לכל צד"
+      },
+      {
+        "name": "מתיחת חזה על הקיר",
+        "detail": "30 שניות לכל צד"
+      },
+      {
+        "name": "תנוחת הילד",
+        "detail": "30 שניות"
+      }
     ]
   },
   "workouts": [
@@ -173,5 +199,7 @@
         ]
       }
     }
-  ]
+  ],
+  "painLabel": "כאב בברך",
+  "firstWeekRepeat": true
 }
